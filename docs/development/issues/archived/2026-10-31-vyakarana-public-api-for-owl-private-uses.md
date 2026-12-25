@@ -4,7 +4,7 @@
 **Severity:** Low. Nothing is broken; a rename upstream would fail owl's build loudly. This asks for two
 supported contracts so owl can stop depending on internals.
 **Status:** Resolved in vyakarana 2.10.1 (2026-12-24), all three items
-([ADR 0034](../../adr/0034-reusing-streams-and-registry-order.md)).
+([ADR 0034](../../../adr/0034-reusing-streams-and-registry-order.md)).
 1. `tokenbuf_reset(tb)` is public. `_tokenbuf_reset` stays as an alias so owl 1.5.3 – 1.6.1 build unchanged.
 2. The four ordering properties are a contract, stated in `src/grammar.cyr` §Registry and the consumer guide,
    and held by the "2.10.1 registry order" tests.

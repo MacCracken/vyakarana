@@ -152,7 +152,7 @@ fn theme_export_vscode(theme) {
 # ── Helix (theme.toml) ───────────────────────
 # Helix theme files are flat TOML — `"<scope>" = "<hex>"` per
 # line, optionally `"<scope>" = { fg = "<hex>", modifiers = [...]}`
-# for richer entries. We emit the simple `fg = "<hex>"` form for
+# for richer entries. We emit the flat `"<scope>" = "<hex>"` form for
 # every kind that has a hex value under the chosen theme.
 #
 # Helix scope vocabulary differs slightly from VS Code's TextMate

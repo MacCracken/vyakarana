@@ -123,8 +123,8 @@ fn _ci_same(a, b, lang, chunk) {
     while (i < na) {
         if (bad < 0) {
             if ((tokenbuf_kind(a, i)  != tokenbuf_kind(b, i)) ||
-                (tokenbuf_start(a, i) != tokenbuf_start(b, i)) ||
-                (tokenbuf_len(a, i)   != tokenbuf_len(b, i))) { bad = i; }
+              (tokenbuf_start(a, i) != tokenbuf_start(b, i)) ||
+              (tokenbuf_len(a, i)   != tokenbuf_len(b, i))) { bad = i; }
         }
         i = i + 1;
     }
@@ -263,6 +263,17 @@ fn _ci_every(lang, src) {
     return rc;
 }
 
+# `_ci_every` over `a` and `b` joined, for a shape too long for one line.
+fn _ci_every2(lang, a, b) {
+    var la = strlen(a);
+    var lb = strlen(b);
+    var s = alloc(la + lb + 1);
+    memcpy(s, a, la);
+    memcpy(s + la, b, lb);
+    store8(s + la + lb, 0);
+    return _ci_every(lang, s);
+}
+
 # Every corpus: the 41 non-compose grammars since 2.5.2 (it was 15; 12
 # of the other 26 failed the every-offset split until the 2.5.2
 # streaming fixes), shell_modules.sh since 2.6.0, and the compose
@@ -340,7 +351,9 @@ fn _ci_main() {
     # so the drain holds from the line's first unresolved opener. Two
     # openers on one line, `<<-` with a tab-indented terminator, a quoted
     # delimiter, an arithmetic `<<`, a here-string, an unterminated one.
-    if (_ci_every("shell", "cat <<EOF > o\nit's # x\nEOF\ny=$((1 << n))\nc <<'Q' <<-T\nq\nQ\n\tt\n\tT\nr <<< x\nd <<NOEND\nn # c\n") != 0) { rc = 1; }
+    if (_ci_every2("shell",
+        "cat <<EOF > o\nit's # x\nEOF\ny=$((1 << n))\n",
+        "c <<'Q' <<-T\nq\nQ\n\tt\n\tT\nr <<< x\nd <<NOEND\nn # c\n") != 0) { rc = 1; }
     if (_ci_every("shell", "a <<A <<B <<C\n1\nA\n2\nB\n3\nC\nz <<X; y <<Y\nx\nX\ny\nY\necho e\n") != 0) { rc = 1; }
     # 2.6.x audit: each failed at some split offsets on 2.6.1 — an
     # arithmetic `<<` read as a heredoc once the `((` had committed; a
@@ -364,7 +377,8 @@ fn _ci_main() {
     if (_ci_every("python", "x = 1.5e-3 + 1_000 + 0x_FF + 1.max + 2E+10 + 7\n") != 0) { rc = 1; }
     if (_ci_every("rust", "let r = 0..10; t.0.1; 1_000u32; 2.5e10_f64; 12345.678_9\n") != 0) { rc = 1; }
     if (_ci_every("cpp", "int x = 1'000'000; char c = 'a'; double d = 1.0e3f;\n") != 0) { rc = 1; }
-    if (_ci_every("toml", "d = 1979-05-27T07:32:00.999-07:00\ne = 1979-05-27 07:32:00\nt = 07:32:00\nf = 6.626e-34\n") != 0) { rc = 1; }
+    if (_ci_every("toml",
+        "d = 1979-05-27T07:32:00.999-07:00\ne = 1979-05-27 07:32:00\nt = 07:32:00\nf = 6.626e-34\n") != 0) { rc = 1; }
     if (_ci_every("yaml", "date: 2001-12-14t21:59:43Z\nv: 1.2.3\nn: 12345\n") != 0) { rc = 1; }
     if (_ci_every("json", "{\"a\": -1.5E+10, \"b\": 0.25, \"c\": 123456789}") != 0) { rc = 1; }
     # 2.8.0: prefixed strings that span lines or end in escapes — the
@@ -382,25 +396,34 @@ fn _ci_main() {
     if (_ci_every("cyrius", "#ifdef X\nfn f() {} # c\n    #endif\n# note\n#derive(Eq)\n") != 0) { rc = 1; }
     if (_ci_every("makefile", "a:\n\tcc $< $^ $% $+ $| $$x $(CC) $@\n") != 0) { rc = 1; }
     if (_ci_every("ruby", "@@count += @x + $y\n") != 0) { rc = 1; }
-    if (_ci_every("shell", "cat <<\"E\"OF\nit's\nEOF\ncat <<''\nb's\n\ned f <<!\nq's\n!\ncat <<E\\OF\nr's\nEOF\n") != 0) { rc = 1; }
+    if (_ci_every("shell",
+        "cat <<\"E\"OF\nit's\nEOF\ncat <<''\nb's\n\ned f <<!\nq's\n!\ncat <<E\\OF\nr's\nEOF\n") != 0) { rc = 1; }
     if (_ci_every("php", "<?php $a === $b && $c !== $d;") != 0) { rc = 1; }
     if (_ci_every("ocaml", "let xs = 1 :: 2 :: [];;") != 0) { rc = 1; }
     # 2.8.0: compose shapes — a split inside a start marker, an end
     # marker, a fence's info line, a cyml region and its `\n[[`.
-    if (_ci_every("markdown", "before\n```rust\nfn x() {}\n```\nafter ``code`` and `a` <!-- c -->\n# t\n\n```python\nx = 1  # c\n```\n") != 0) { rc = 1; }
-    if (_ci_every("html", "<p>a</p><style>\na { b: c; }\n</style><script>\nlet x = \"</s\";\n</script><!-- d -->\n") != 0) { rc = 1; }
-    if (_ci_every("vue", "<template><p>{{ a }}</p></template>\n<script>\nexport default {}\n</script>\n<style>\n.a { b: c }\n</style>\n") != 0) { rc = 1; }
-    if (_ci_every("cyml", "[a]\nk = 1\n---\n# Title\n\ntext `code` *em*\n\n[[b]]\nz = \"q\"\n---\nmore\n") != 0) { rc = 1; }
+    if (_ci_every2("markdown",
+        "before\n```rust\nfn x() {}\n```\nafter ``code`` and `a` <!-- c -->\n",
+        "# t\n\n```python\nx = 1  # c\n```\n") != 0) { rc = 1; }
+    if (_ci_every("html",
+        "<p>a</p><style>\na { b: c; }\n</style><script>\nlet x = \"</s\";\n</script><!-- d -->\n") != 0) { rc = 1; }
+    if (_ci_every2("vue",
+        "<template><p>{{ a }}</p></template>\n<script>\n",
+        "export default {}\n</script>\n<style>\n.a { b: c }\n</style>\n") != 0) { rc = 1; }
+    if (_ci_every("cyml",
+        "[a]\nk = 1\n---\n# Title\n\ntext `code` *em*\n\n[[b]]\nz = \"q\"\n---\nmore\n") != 0) { rc = 1; }
     # 2.9.1: fences that close after `end_indent` bytes (a list item, a
     # blockquote), and fence tags that resolve by extension / interpreter.
-    if (_ci_every("markdown", "1. Build:\n   ```sh\n   make all\n   ```\n2. Then.\n\n```python\nx = 1\n```\n") != 0) { rc = 1; }
+    if (_ci_every("markdown",
+        "1. Build:\n   ```sh\n   make all\n   ```\n2. Then.\n\n```python\nx = 1\n```\n") != 0) { rc = 1; }
     if (_ci_every("markdown", "> ```c\n> int a;\n> ```\n\n```bash\necho \"$x\" # c\n```\n") != 0) { rc = 1; }
     # Prefixed triple-quoted strings whose body starts with quotes (B, F1).
     if (_ci_every("python", "s = f\'\'\'\'\'hello\'\'\'\nt = b\"\"\"\"\"\"\nu = rb\'\'\'x\\\'\'\'\n") != 0) { rc = 1; }
     # 2.9.3: Swift tuple indexes — a split after `0.0...1` leaves `1.5` at
     # the buffer start with only `..` behind it, so the drain must carry
     # two bytes of look-behind — then block comments and string prefixes.
-    if (_ci_every("swift", "let a = t.0.1; let b = 0.0...1.5; let c = t.0.1e5 + t.1.2.3; d = 0..<1.5\n") != 0) { rc = 1; }
+    if (_ci_every("swift",
+        "let a = t.0.1; let b = 0.0...1.5; let c = t.0.1e5 + t.1.2.3; d = 0..<1.5\n") != 0) { rc = 1; }
     if (_ci_every("rust", "let x = 1; /* a /* b */ c */ /** d */ /*! e */ x\n") != 0) { rc = 1; }
     if (_ci_every("javascript", "a /* b */ /= 2; /** @c */ d / e;\n") != 0) { rc = 1; }
     if (_ci_every("typescript", "let a: T /* b */ = c; /** @d */\n") != 0) { rc = 1; }
@@ -410,18 +433,34 @@ fn _ci_main() {
     # 2.9.5 (ADR 0030): inline literals with computed closers — split
     # inside an opener, a run, a closer — and Ruby / PHP heredocs, with
     # unterminated literals that must hold to the end.
-    if (_ci_every("rust", "let a = r#\"say \"hi\" \\ \"#; let b = br##\"x\"#y\"##; let t = r#type; let c = cr#\"z\"#; let d = r\"q\";\n") != 0) { rc = 1; }
+    if (_ci_every2("rust",
+        "let a = r#\"say \"hi\" \\ \"#; let b = br##\"x\"#y\"##;",
+        " let t = r#type; let c = cr#\"z\"#; let d = r\"q\";\n") != 0) { rc = 1; }
     if (_ci_every("rust", "let x = r##\"never \"# closed\nmore\n") != 0) { rc = 1; }
-    if (_ci_every("swift", "let a = #\"a \"b\" \\(x)\"#\nlet m = #\"\"\"\nline \"q\"\n\"\"\"#\nlet h = ##\"x\"#y\"##\n#if X\n") != 0) { rc = 1; }
-    if (_ci_every("lua", "local s = [==[a ]] ]=] b]==]\n--[=[ c\n]] ]=]\nlocal t = [[x]] -- d\nx = a[b] (--[==[ e ]==]) f\n") != 0) { rc = 1; }
+    if (_ci_every2("swift",
+        "let a = #\"a \"b\" \\(x)\"#\nlet m = #\"\"\"\n",
+        "line \"q\"\n\"\"\"#\nlet h = ##\"x\"#y\"##\n#if X\n") != 0) { rc = 1; }
+    if (_ci_every2("lua",
+        "local s = [==[a ]] ]=] b]==]\n--[=[ c\n]] ]=]\n",
+        "local t = [[x]] -- d\nx = a[b] (--[==[ e ]==]) f\n") != 0) { rc = 1; }
     if (_ci_every("lua", "--[==[ open\n]=] ]]\n") != 0) { rc = 1; }
-    if (_ci_every("cpp", "auto a = R\"(x \"y\" \\n)\";\nauto b = R\"d(a )\" b)d\";\nauto c = u8R\"(z)\"; auto R = 1;\n") != 0) { rc = 1; }
-    if (_ci_every("ruby", "a = <<~EOS.strip\n  it\'s # not\n  EOS\nb = x << y\nclass << self\nend\nputs(<<-A, <<B)\n  one\n  A\ntwo\nB\nc = d <<e\n") != 0) { rc = 1; }
-    if (_ci_every("php", "<?php\n$a = <<<EOT\n  it\'s $x\n  EOT;\n$b = <<<\'N\'\nraw\nN . \"z\";\n$c = 1 << 2;\n") != 0) { rc = 1; }
+    if (_ci_every("cpp",
+        "auto a = R\"(x \"y\" \\n)\";\nauto b = R\"d(a )\" b)d\";\nauto c = u8R\"(z)\"; auto R = 1;\n") != 0) {
+        rc = 1;
+    }
+    if (_ci_every2("ruby",
+        "a = <<~EOS.strip\n  it\'s # not\n  EOS\nb = x << y\nclass << self\n",
+        "end\nputs(<<-A, <<B)\n  one\n  A\ntwo\nB\nc = d <<e\n") != 0) { rc = 1; }
+    if (_ci_every("php",
+        "<?php\n$a = <<<EOT\n  it\'s $x\n  EOT;\n$b = <<<\'N\'\nraw\nN . \"z\";\n$c = 1 << 2;\n") != 0) { rc = 1; }
     # 2.9.7 (ADR 0026): leading / trailing dots and type suffixes — a
     # number the next bytes can still extend must not commit early.
-    if (_ci_every("c", "x = .5 + 1. + 1.e5 + 10UL + 1.5f + .5f + 1.f + 0xFFu + a.b + t[0].5 + 1.x + 1..2;\n") != 0) { rc = 1; }
-    if (_ci_every("rust", "let a = 1u32 + 1_u32 + 2.5f64 + 0xFFu8 + 1. + 0..10 + 1.max(2) + t.0.1 + 1usizex + 7usize;\n") != 0) { rc = 1; }
+    if (_ci_every("c",
+        "x = .5 + 1. + 1.e5 + 10UL + 1.5f + .5f + 1.f + 0xFFu + a.b + t[0].5 + 1.x + 1..2;\n") != 0) { rc = 1; }
+    if (_ci_every("rust",
+        "let a = 1u32 + 1_u32 + 2.5f64 + 0xFFu8 + 1. + 0..10 + 1.max(2) + t.0.1 + 1usizex + 7usize;\n") != 0) {
+        rc = 1;
+    }
     if (_ci_every("python", "x = .5 + 1. + 2j + 1.5J + 1.j + x.real + 1if y else 2\n") != 0) { rc = 1; }
     if (_ci_every("javascript", "const b = 10n + .5 + 1. + 1.toFixed(2) + x.5;\n") != 0) { rc = 1; }
     if (_ci_every("css", "a { opacity: .5; margin: -.5em 1.5px; }\n.x5 { }\n") != 0) { rc = 1; }
@@ -433,11 +472,14 @@ fn _ci_main() {
     # 2.9.6 (ADR 0027): symbol-shaped string prefixes — C#'s verbatim
     # strings end at their quote however they are split, a backslash
     # before a line break included.
-    if (_ci_every("csharp", "var a = @\"C:\\dir\\\"; var b = $\"x {y}\\n\"; var c = $@\"p {q} \\\"; var d = @$\"r\"; var e = @class; var f = @\"say \"\"hi\"\"\"; var g = $ \"z\";\n") != 0) { rc = 1; }
+    if (_ci_every2("csharp",
+        "var a = @\"C:\\dir\\\"; var b = $\"x {y}\\n\"; var c = $@\"p {q} \\\";",
+        " var d = @$\"r\"; var e = @class; var f = @\"say \"\"hi\"\"\"; var g = $ \"z\";\n") != 0) { rc = 1; }
     if (_ci_every("csharp", "var p = @\"a\\\nb\\\"; var q = $@\"{x}\\\n\\\"; var r = $\"s\\\"t\";\n") != 0) { rc = 1; }
     # Bodies longer than the drain's marker window, so a split inside takes
     # the pending-pair fast path: it must scan a raw prefix's body raw.
-    if (_ci_every("csharp", "var p = @\"0123456789abcdefghij\\\n0123456789abcdefghij\\\"; var q = 1;\n") != 0) { rc = 1; }
+    if (_ci_every("csharp",
+        "var p = @\"0123456789abcdefghij\\\n0123456789abcdefghij\\\"; var q = 1;\n") != 0) { rc = 1; }
     # Openers longer than the drain's marker window (12 bytes for rust,
     # swift and cpp, 4 for lua): only the scanner's cut-opener hold keeps
     # their first bytes from committing as an identifier or punctuation.
@@ -452,22 +494,40 @@ fn _ci_main() {
     # bodies with no end at all, a cyml `\n[[` and an mdx blank line.
     # (Fences hold for their closer since 2.9.12: the markdown shapes
     # now exercise that hold, not region mode.)
-    if (_ci_every("markdown", "a\n\n```python\nx = 'a'  # c\ny = \"\"\"doc\n```\nz = 1.5\n```\nafter `x` ``y``\n") != 0) { rc = 1; }
-    if (_ci_every("markdown", "x\n```python\ns = \"```\" + t\nu = 1 ```\n  v ```\n> ```\nw\n```\nend\n") != 0) { rc = 1; }
-    if (_ci_every("markdown", "```python\n#!/usr/bin/env python\nprint('x')\n``` \n``` trailing\n````\n```\n") != 0) { rc = 1; }
+    if (_ci_every("markdown",
+        "a\n\n```python\nx = 'a'  # c\ny = \"\"\"doc\n```\nz = 1.5\n```\nafter `x` ``y``\n") != 0) { rc = 1; }
+    if (_ci_every("markdown",
+        "x\n```python\ns = \"```\" + t\nu = 1 ```\n  v ```\n> ```\nw\n```\nend\n") != 0) { rc = 1; }
+    if (_ci_every("markdown",
+        "```python\n#!/usr/bin/env python\nprint('x')\n``` \n``` trailing\n````\n```\n") != 0) { rc = 1; }
     if (_ci_every("markdown", "text\n```rust\nfn main() { let r = r#\"x\"#; }\n// open comment") != 0) { rc = 1; }
-    if (_ci_every("html", "<p>a</p><style>a{b:1.5em} /* c */ .x{}</style><script>let a = '</scr' + \"x\"; // c\n</script><p>z</p>") != 0) { rc = 1; }
+    if (_ci_every2("html",
+        "<p>a</p><style>a{b:1.5em} /* c */ .x{}</style><script>let a = '</scr' + \"x\"; // c\n",
+        "</script><p>z</p>") != 0) { rc = 1; }
     if (_ci_every("html", "<style>a { color: red; }</sty</style>x<style>open") != 0) { rc = 1; }
-    if (_ci_every("cyml", "[a]\nb = 1\n---\n# H\n\n```py\nx = 1\n```\ntext `c`\n[[e]]\nq = 2\n---\nbody\n\n[[e]]\n---\nlast *x*\n") != 0) { rc = 1; }
-    if (_ci_every("mdx", "import A from 'a'\nimport B from 'b'\n\n# T\n\n{1 + 2} and {open\n\nexport const x = 1\nexport default y\n") != 0) { rc = 1; }
+    if (_ci_every2("cyml",
+        "[a]\nb = 1\n---\n# H\n\n```py\nx = 1\n```\ntext `c`\n",
+        "[[e]]\nq = 2\n---\nbody\n\n[[e]]\n---\nlast *x*\n") != 0) { rc = 1; }
+    if (_ci_every2("mdx",
+        "import A from 'a'\nimport B from 'b'\n\n# T\n\n",
+        "{1 + 2} and {open\n\nexport const x = 1\nexport default y\n") != 0) { rc = 1; }
     # 2.9.12 audit: a fence body whose last token commits through its line
     # break (reviewer B, G1); MDX ESM blocks ended by CRLF and blank-with-
     # spaces lines (A2); a regex's `\/*` (A5); C#'s doubled quote in a
     # verbatim string (A6); Lean projections (A8).
-    if (_ci_every("markdown", "# Title\n\n```lua\nlocal x = 1 -- the answer\n```\n\nSome *text* after.\n```python\nx = \"abc\\\n\" ```\ny\n```\nz\n") != 0) { rc = 1; }
-    if (_ci_every("mdx", "import {Chart} from \"./chart.js\"\r\n\r\n# Hello\r\n\r\nIt's a *test* `code`.\r\nexport const m = {a: 1}\n  \nIt's the \"intro\nover lines.\n") != 0) { rc = 1; }
-    if (_ci_every("javascript", "url = url.replace(/^\\/*|\\/*$/g, \"\");\nlet x = 1; // c\nvar r = /a\\//.test(s);\n") != 0) { rc = 1; }
-    if (_ci_every("csharp", "var p = @\"Path: \"\"C:\\dir\\\"\"\";\nvar q = 1;\nvar r = @\"a \"\"b\"\" c\" + $@\"x {y} \"\"z\"\"\";\nvar s = @\"\"\"\";\nvar t = @\"0123456789abcdefghij\"\"0123456789abcdefghij\"\"\";\n") != 0) { rc = 1; }
+    if (_ci_every2("markdown",
+        "# Title\n\n```lua\nlocal x = 1 -- the answer\n```\n\n",
+        "Some *text* after.\n```python\nx = \"abc\\\n\" ```\ny\n```\nz\n") != 0) { rc = 1; }
+    if (_ci_every2("mdx",
+        "import {Chart} from \"./chart.js\"\r\n\r\n# Hello\r\n\r\nIt's a *test* `code`.\r\n",
+        "export const m = {a: 1}\n  \nIt's the \"intro\nover lines.\n") != 0) { rc = 1; }
+    if (_ci_every("javascript",
+        "url = url.replace(/^\\/*|\\/*$/g, \"\");\nlet x = 1; // c\nvar r = /a\\//.test(s);\n") != 0) { rc = 1; }
+    if (_ci_every2("csharp",
+        "var p = @\"Path: \"\"C:\\dir\\\"\"\";\nvar q = 1;\nvar r = @\"a \"\"b\"\" c\" + $@\"x {y} \"\"",
+        "z\"\"\";\nvar s = @\"\"\"\";\nvar t = @\"0123456789abcdefghij\"\"0123456789abcdefghij\"\"\";\n") != 0) {
+        rc = 1;
+    }
     if (_ci_every("lean", "example : p := h.2.2\ndef f := (p.1.2, x.10.3, 1.5)\n") != 0) { rc = 1; }
     # 2.10.1: a first `#!` line in the four grammars that read one now, and
     # Rust's `#![…]`, which is none — decided by a byte the feed may not

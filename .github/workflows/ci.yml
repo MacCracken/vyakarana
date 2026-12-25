@@ -55,7 +55,8 @@ jobs:
           cyrius build src/main.cyr build/vyk
 
       # Mandatory pre-release: lint (zero warnings) + fmt --check
-      # (no drift) across every hand-edited Cyrius file.
+      # (no drift) across the hand-edited Cyrius files, and `sh -n`
+      # over every script in scripts/ and scripts/audit/.
       # `scripts/lint-fmt.sh` is the canonical wrapper, also
       # invoked locally via the gate sequence in CLAUDE.md. Skips
       # src/grammar_blobs.cyr — auto-generated; long string-literal
@@ -77,12 +78,11 @@ jobs:
 
       # The audit tools (scripts/audit/, 2.9.0) are not gates, but they
       # must still work when an audit reaches for them: build the
-      # harness, run it once, and syntax-check every audit script.
+      # harness and run it once (lint-fmt.sh above parses the scripts).
       - name: Audit tools
         run: |
           cyrius build scripts/audit/harness.cyr build/vyk-audit
           build/vyk-audit auto tests/corpus/openqasm.qasm every
-          for f in scripts/audit/*.sh scripts/bench-paired.sh; do sh -n "$f"; done
 
       # Fuzz harnesses. Random / adversarial inputs through the
       # streaming API, the four detect_language* entries, and the
@@ -94,31 +94,32 @@ jobs:
       # asserts per-token (kind, start, len) equality against a
       # single-shot feed. `streaming.fcyr` asserted the same contract
       # on synthetic strings and passed while 13 of 20 real corpora
-      # violated it — the inputs were the weak half. `cyrius fuzz`
-      # auto-discovers harnesses, so this needs no new step.
+      # violated it — the inputs were the weak half.
+      # `consumer_grammar.fcyr` (2.10.2) holds random grammars, loaded as
+      # a consumer loads one, to the same contract; `slice.fcyr` (2.10.2)
+      # scans against unreadable pages, so a read past the input faults;
+      # `retokenize.fcyr` holds document edits to one feed, past the
+      # hold bounds and the stream cap too. `cyrius fuzz` finds every
+      # harness by itself.
       - name: Fuzz harnesses
         run: cyrius fuzz
 
       # Owl and other downstream consumers pull
       # `[deps.vyakarana] modules = ["dist/vyakarana.cyr"]` at a
-      # tag — so the committed bundle must match what `cyrius
-      # distlib` produces from the current `[lib]` block. If a dev
-      # edited a src/*.cyr without rerunning distlib, fail here.
+      # tag — so the committed bundle and its `.deps` sidecar, which
+      # their `cyrius deps` reads, must match what `cyrius distlib`
+      # produces from the current `[lib]` block. The check comes before
+      # anything writes dist/: through 2.10.1 this step regenerated both
+      # files first, so a stale sidecar was compared with itself.
       - name: distlib drift check
         run: |
-          if [ ! -f dist/vyakarana.cyr ]; then
-            echo "::error::dist/vyakarana.cyr is missing — run 'cyrius distlib'" >&2
+          if ! cyrius distlib --check; then
+            echo "::error::dist/ is missing or out of date — run 'cyrius distlib' and commit both files" >&2
+            cyrius distlib > /dev/null
+            git diff -- dist | head -40 >&2
             exit 1
           fi
-          cp dist/vyakarana.cyr dist/vyakarana.cyr.committed
+          # `--check` only compares: it passes a committed bundle that does
+          # not compile (a module missing from `[lib] modules`). distlib
+          # compiles what it writes and fails.
           cyrius distlib
-          if ! diff -q dist/vyakarana.cyr.committed dist/vyakarana.cyr > /dev/null; then
-            echo "::error::dist/vyakarana.cyr is out of date — run 'cyrius distlib' and commit the result" >&2
-            diff dist/vyakarana.cyr.committed dist/vyakarana.cyr | head -30 >&2
-            exit 1
-          fi
-          rm dist/vyakarana.cyr.committed
-          # The bundle and its `.deps` sidecar, as CLAUDE.md §Gates checks
-          # them: the diff above alone passed a stale sidecar, which
-          # consumers' `cyrius deps` reads (2.9.12 audit, reviewer D).
-          cyrius distlib --check

@@ -18,9 +18,17 @@ case "$BIN" in
     /*) ABS_BIN="$BIN" ;;
     *)  ABS_BIN="$(pwd)/$BIN" ;;
 esac
-
+# A relative TMPDIR is the caller's: made absolute before any `cd`.
 TMPDIR="${TMPDIR:-/tmp}/vyk-smoke-$$"
-mkdir -p "$TMPDIR"
+case "$TMPDIR" in /*) ;; *) TMPDIR="$(pwd)/$TMPDIR" ;; esac
+# From the repo root wherever it is run: with an absolute path from
+# another directory it blamed the embedded blobs for a corpus it did not find.
+cd "$(dirname "$0")/.."
+BIN="$ABS_BIN"
+
+# Not `mkdir -p`: a directory another user made under this name can hold
+# links, and every probe writes through it.
+mkdir "$TMPDIR"
 trap 'rm -rf "$TMPDIR"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -58,6 +66,25 @@ case "$v_long" in
     "vyk "*) ;;
     *) fail "--version output does not start with 'vyk ': $v_long" ;;
 esac
+
+# One version everywhere (CLAUDE.md work loop, step 7). VERSION is the
+# source; each other place it is written is read back and compared. The
+# man page's line sat at 1.13.1 through the whole 2.x line, nothing
+# reading it, and through 2.10.1 `vyk` could ship under an older number
+# than the tag: release.yml compares only VERSION with the tag.
+ver=$(tr -d '[:space:]' < VERSION)
+agree() {
+    [ "$2" = "$ver" ] || { echo "smoke: $1 says '$2', VERSION says '$ver' — $3" >&2; v_bad=1; }
+}
+v_bad=0
+agree "vyk --version" "${v_long#vyk }" "rebuild it"
+agree src/version_str.cyr "$(sed -n 's/^var VYK_VERSION = "vyk \(.*\)";$/\1/p' src/version_str.cyr)" \
+    "sh scripts/version-bump.sh $ver"
+agree CHANGELOG.md "$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' CHANGELOG.md | head -n 1)" \
+    "its newest version header"
+agree docs/man/vyk.1 "$(sed -n 's/^\.TH .*"vyakarana \([^"]*\)".*/\1/p' docs/man/vyk.1)" "its .TH line, by hand"
+agree dist/vyakarana.cyr "$(sed -n 's/^# Version: //p' dist/vyakarana.cyr | head -n 1)" "cyrius distlib"
+[ "$v_bad" = 0 ] || fail "the version differs from place to place"
 
 h_long=$("$BIN" --help) || fail "--help exited non-zero"
 [ -n "$h_long" ]         || fail "--help emitted nothing"
@@ -776,5 +803,54 @@ printf '#ifdef X\n' > "$TMPDIR/p.cyr"
 printf 'cat <<"E"OF\nit'"'"'s\nEOF\n' > "$TMPDIR/p.sh"
 "$BIN" "$TMPDIR/p.sh" | grep -q '"kind":"string","start":12,"len":8' \
     || fail "shell <<\"E\"OF heredoc is not one string"
+
+# ── 2.10.2 ──
+# Out of memory: exit 3, a message and no output. Through 2.10.1 vyk
+# printed the tokens it had room for and exited 0. A token takes 12 bytes
+# and the buffer doubles on a heap that frees nothing: this input's 1,000,000
+# need 25 MB, and there are 24,000 KB of address space.
+awk 'BEGIN { for (i = 0; i < 500000; i++) printf "[," }' > "$TMPDIR/many.json"
+set +e
+(ulimit -v 24000 && "$BIN" "$TMPDIR/many.json") > "$TMPDIR/oom.out" 2> "$TMPDIR/oom.err"; rc=$?
+set -e
+[ "$rc" = "3" ] || fail "out of memory: exit $rc"
+[ ! -s "$TMPDIR/oom.out" ] || fail "out of memory: a partial document"
+grep -q '^vyk: out of memory: .*/many\.json$' "$TMPDIR/oom.err" \
+    || fail "out of memory: the message is '$(cat "$TMPDIR/oom.err")'"
+# A control byte as its stand-in: a C0, DEL, and a C1 written in UTF-8.
+printf '# \033 \177 \302\233 x\n' > "$TMPDIR/ctl.sh"
+[ "$("$BIN" --theme=none "$TMPDIR/ctl.sh")" = '# ^[ ^? \x9b x' ] \
+    || fail "--theme=none does not write ESC, DEL and U+009B as ^[, ^? and \\x9b"
+# A lead byte no UTF-8 decoder takes on (a surrogate's, one past U+10FFFF)
+# does not shield the C1 bytes after it: `\233` is CSI.
+printf '# \364\233\200\200 2J \355\240\233 2J\n' > "$TMPDIR/bad8.sh"
+"$BIN" --theme=none "$TMPDIR/bad8.sh" > "$TMPDIR/bad8.out" || fail "--theme=none on invalid UTF-8: exit non-zero"
+[ "$(LC_ALL=C tr -d '\000-\177\240-\377' < "$TMPDIR/bad8.out" | wc -c)" -eq 0 ] \
+    || fail "--theme=none let a raw C1 byte through after a byte that starts no UTF-8 character"
+# A character whose bytes are tokens of their own goes out whole: a colour
+# code between them left three stray bytes on the screen.
+printf 'x \342\233\224 y\n' > "$TMPDIR/cut.cyr"
+"$BIN" --theme=dark "$TMPDIR/cut.cyr" > "$TMPDIR/cut.out" 2> /dev/null || true
+LC_ALL=C grep -q "$(printf '\342\233\224')" "$TMPDIR/cut.out" \
+    || fail "--theme=dark cut a UTF-8 character with a colour code"
+# version-bump.sh refuses what is no version, and a CHANGELOG with no
+# `## [Unreleased]` line, before it writes anything. Through 2.10.1
+# `--help` became the version, and the second try at a failed bump
+# reported success.
+mkdir -p "$TMPDIR/vb/scripts" "$TMPDIR/vb/src"
+cp scripts/version-bump.sh "$TMPDIR/vb/scripts/"
+echo 1.2.3 > "$TMPDIR/vb/VERSION"
+printf '# Changelog\n\n## Unreleased\n\n## [1.2.3]\n\nsee ## [1.2.4]\n' > "$TMPDIR/vb/CHANGELOG.md"
+for v in --help v1.2.4 1.2 '1.2.4 beta' '1.2.4"; var X = "1' 1.2.4 1.2.4; do
+    set +e
+    sh "$TMPDIR/vb/scripts/version-bump.sh" "$v" > /dev/null 2>&1; rc=$?
+    set -e
+    [ "$rc" != "0" ] || fail "version-bump.sh accepted '$v'"
+    [ "$(cat "$TMPDIR/vb/VERSION")" = "1.2.3" ] || fail "version-bump.sh '$v' failed after writing VERSION"
+done
+sed -i 's/^## Unreleased$/## [Unreleased]/' "$TMPDIR/vb/CHANGELOG.md"
+sh "$TMPDIR/vb/scripts/version-bump.sh" 1.2.4 > /dev/null || fail "version-bump.sh 1.2.4 failed"
+grep -q '^## \[1\.2\.4\] ' "$TMPDIR/vb/CHANGELOG.md" || fail "version-bump.sh added no CHANGELOG header"
+grep -q '"vyk 1\.2\.4"' "$TMPDIR/vb/src/version_str.cyr" || fail "version-bump.sh did not write version_str.cyr"
 
 echo "smoke: OK ($v_long) — M0 + M1 + M2 + M3 gates passing"

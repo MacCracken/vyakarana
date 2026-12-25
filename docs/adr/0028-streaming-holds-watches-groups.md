@@ -64,7 +64,18 @@ Keep rescan-and-commit, and change who knows what:
 3. **Prefix-hold is gone; the marker window applies to every grammar**,
    and trailing-complete and pending-pair detection respect it (a token
    that starts inside the window — markdown's `` `` `` before a third
-   backtick — is not settled).
+   backtick — is not settled). *(Amended 2.10.2: six gaps, all found by
+   streaming generated consumer grammars, which no gate did. The window
+   now counts a string prefix together with what it opens (`L'` + a
+   12-byte literal) and every heredoc start; a finished group commits
+   only once no longer opener can claim its first byte; a line rule's
+   token, or a shebang, is not settled by a pair rule whose markers its
+   ends happen to spell; nor is a closed pair after a number that may still
+   take its bytes; an undecided fence on a heredoc's opener line
+   holds the whole group; and a shift inside `((` that is itself still in
+   the window holds from the `((`, which would otherwise commit alone and
+   leave `<<` to be read as an opener. `fuzz/` now generates such
+   grammars.)*
 4. **Watches replace re-scans.** While a hold or a long tail token is
    waiting, later drains look only at new bytes and return immediately:
    mode 1 a heredoc terminator line (incremental, line by line), mode 2
@@ -75,6 +86,9 @@ Keep rescan-and-commit, and change who knows what:
    understands string prefixes (and raw prefixes' lack of escapes). A
    watch only ever delays a scan that would have committed nothing — a
    hold is always safe — so none can change a token.
+   *(Amended 2.10.2: an open pair pends whatever kind its rule emits, not
+   only string, comment, preprocessor and identifier; of a held fence and a
+   heredoc held after it, the watch is the fence's.)*
    *(Amended 2.9.12: three more quadratic cases on chunked input, and
    one per pull — a pending string ending in a run of escape bytes
    re-scanned the run each drain (`x = "` + 1 MB of `\`, 64-byte chunks,

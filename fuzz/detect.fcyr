@@ -102,7 +102,7 @@ fn fuzz_main(data, n) {
         while (iter < 16) {
             _detect_fill(cbuf, sz);
             if (_detect_check_lang(detect_language_from_content(cbuf, strlen(cbuf)),
-                                    "content/random") != 0) { return 1; }
+                "content/random") != 0) { return 1; }
             iter = iter + 1;
         }
         s = s + 1;
@@ -114,7 +114,7 @@ fn fuzz_main(data, n) {
     store8(cbuf + 2, 191);
     store8(cbuf + 3, 0);
     if (_detect_check_lang(detect_language_from_content(cbuf, 3),
-                            "content/bom-only") != 0) { return 1; }
+        "content/bom-only") != 0) { return 1; }
 
     # Shebang with NUL mid-line — strlen truncates; should not crash.
     store8(cbuf,     35);    # '#'
@@ -123,26 +123,26 @@ fn fuzz_main(data, n) {
     store8(cbuf + 3, 0);     # NUL
     store8(cbuf + 4, 0);
     if (_detect_check_lang(detect_language_from_content(cbuf, strlen(cbuf)),
-                            "content/shebang-nul") != 0) { return 1; }
+        "content/shebang-nul") != 0) { return 1; }
 
     # Empty content.
     if (_detect_check_lang(detect_language_from_content("", 0),
-                            "content/empty") != 0) { return 1; }
+        "content/empty") != 0) { return 1; }
 
     # Garbage `<?xml` lookalikes (truncated prefix).
     if (_detect_check_lang(detect_language_from_content("<?", 2),
-                            "content/short-pi") != 0) { return 1; }
+        "content/short-pi") != 0) { return 1; }
     if (_detect_check_lang(detect_language_from_content("<!DOC", 5),
-                            "content/short-doctype") != 0) { return 1; }
+        "content/short-doctype") != 0) { return 1; }
 
     # 3. Combined API — path × content cross-product.
     var pyish = "#!/usr/bin/env python3\n";
     if (_detect_check_lang(detect_language_combined("foo", pyish, strlen(pyish)),
-                            "combined/extensionless+shebang") != 0) { return 1; }
+        "combined/extensionless+shebang") != 0) { return 1; }
     if (_detect_check_lang(detect_language_combined("foo.s", pyish, strlen(pyish)),
-                            "combined/asm-with-py-content") != 0) { return 1; }
+        "combined/asm-with-py-content") != 0) { return 1; }
     if (_detect_check_lang(detect_language_combined("", "", 0),
-                            "combined/empty") != 0) { return 1; }
+        "combined/empty") != 0) { return 1; }
 
     # Combined with random buffers and various extensions.
     var exts_buf = alloc(64);
@@ -153,9 +153,9 @@ fn fuzz_main(data, n) {
     while (ri < 8) {
         _detect_fill(rb, 256);
         if (_detect_check_lang(detect_language_combined("foo.s", rb, strlen(rb)),
-                                "combined/.s+random") != 0) { return 1; }
+            "combined/.s+random") != 0) { return 1; }
         if (_detect_check_lang(detect_language_combined("script", rb, strlen(rb)),
-                                "combined/extensionless+random") != 0) { return 1; }
+            "combined/extensionless+random") != 0) { return 1; }
         ri = ri + 1;
     }
 
@@ -167,7 +167,8 @@ fn fuzz_main(data, n) {
     if (_detect_check_lang(detect_language_registered("///foo.sh", 0, 0), "registered/slashes") != 0) { return 1; }
     if (_detect_check_lang(detect_language_registered("Dockerfile.bak", 0, 0), "registered/df-bak") != 0) { return 1; }
     if (_detect_check_lang(detect_language_registered(lp, 0, 0), "registered/long-random") != 0) { return 1; }
-    if (_detect_check_lang(detect_language_registered("foo", pyish, strlen(pyish)), "registered/shebang") != 0) { return 1; }
+    if (_detect_check_lang(detect_language_registered("foo", pyish, strlen(pyish)),
+        "registered/shebang") != 0) { return 1; }
     store8(cbuf,     35);    # '#'
     store8(cbuf + 1, 33);    # '!'
     store8(cbuf + 2, 0);
@@ -176,12 +177,12 @@ fn fuzz_main(data, n) {
     while (gi < 16) {
         _detect_fill(rb, 256);
         if (_detect_check_lang(detect_language_registered("script", rb, strlen(rb)),
-                                "registered/extensionless+random") != 0) { return 1; }
+            "registered/extensionless+random") != 0) { return 1; }
         _detect_fill(rb, 64);
         store8(rb, 35);
         store8(rb + 1, 33);
         if (_detect_check_lang(detect_language_registered(0, rb, strlen(rb)),
-                                "registered/#!+random") != 0) { return 1; }
+            "registered/#!+random") != 0) { return 1; }
         gi = gi + 1;
     }
 

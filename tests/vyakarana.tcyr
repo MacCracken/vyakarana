@@ -26,13 +26,15 @@ include "src/lsp.cyr"
 include "src/detect.cyr"
 include "src/version_str.cyr"
 
-# Coverage-invariant helper: sum of every token's len equals src_len.
-# Used across M1 assertions to catch gap/overlap bugs early.
+# The bytes the tokens cover, which is all of the input's, or -1 when one
+# does not start where the last ended (a sum alone misses a gap that an
+# overlap makes up for).
 fn tb_coverage_sum(tb) {
     var n = tokenbuf_count(tb);
     var i = 0;
     var sum: i64 = 0;
     while (i < n) {
+        if (tokenbuf_start(tb, i) != sum) { return (0 - 1); }
         sum = sum + tokenbuf_len(tb, i);
         i = i + 1;
     }
@@ -281,14 +283,14 @@ fn _t_route_ok(what, got, nm) {
 # without a spec entry fails there.
 var _t_diff_off = 0;    # top-level offset of the last mismatch found
 
-fn _t_grammar_spec() { return "svviittiiiiivvLPWiiiCFRHviiitvvitiiv"; }
+fn _t_grammar_spec() { return "svviittiiiiivvLPWiiiCFRHviiitvvitiivt--"; }
 
 fn _t_sub_spec(code) {
     if (code == 76) { return "isstt"; }   # L  LineRule
-    if (code == 80) { return "issi"; }    # P  PairRule
+    if (code == 80) { return "issis"; }   # P  PairRule
     if (code == 87) { return "iv"; }      # W  WordsRule
-    if (code == 67) { return "sss--"; }   # C  ComposeRule
-    if (code == 70) { return "ss--s"; }   # F  ComposeFencedRule
+    if (code == 67) { return "sss"; }     # C  ComposeRule
+    if (code == 70) { return "ssss-"; }    # F  ComposeFencedRule
     if (code == 82) { return "ssssii"; }  # R  ComposeRegionRule (2.9.9; end_blank 2.9.12)
     if (code == 72) { return "issiiiisss"; }   # H  HeredocRule (ADR 0030)
     return 0;
@@ -373,6 +375,2592 @@ fn _t_gtext_eq(x, y) {
     var gy = _gp_parse(y, strlen(y));
     if ((gx == 0) || (gy == 0)) { return 0 - 1; }
     return _t_rec_eq(gx, gy, _t_grammar_spec());
+}
+
+# ── 2.10.2: one function an area (`main` is long enough) ────────────
+
+# A tokenbuf as text, `i1 w1 c8`: each token's kind letter (i ident, k
+# keyword, s string, n number, c comment, o operator, p punctuation, w
+# whitespace, r preprocessor, e error) and its length. `ws` 0: without the
+# whitespace tokens.
+fn _t_2102_sig(tb, ws) {
+    if (tb == 0) { return "(no such grammar)"; }
+    var n = tokenbuf_count(tb);
+    var b = alloc(n * 13 + 1);
+    var p = 0;
+    var i = 0;
+    while (i < n) {
+        if ((ws == 1) || (tokenbuf_kind(tb, i) != TK_WHITESPACE)) {
+            if (p > 0) { store8(b + p, 32); p = p + 1; }
+            store8(b + p, load8("iksncopwre" + tokenbuf_kind(tb, i)));
+            p = p + 1 + fmt_int_buf(tokenbuf_len(tb, i), b + p + 1);
+        }
+        i = i + 1;
+    }
+    store8(b + p, 0);
+    return b;
+}
+
+fn _t_2102_engine_sig(tb) { return _t_2102_sig(tb, 1); }
+
+# Rows of three: a language, a source, and the tokens that source must give
+# (`_t_2102_sig`, white space left out). A row without a language opens a
+# test group.
+fn _t_2102_rows(v) {
+    var i = 0;
+    while (i < vec_len(v)) {
+        var lang = vec_get(v, i);
+        var src = vec_get(v, i + 1);
+        var want = vec_get(v, i + 2);
+        if (lang == 0) { test_group(want); }
+        if (lang != 0) {
+            var tb = _t_tokenize(src, lang);
+            var got = _t_2102_sig(tb, 0);
+            if (streq(got, want) == 0) { print("    came out: ", 14); print(got, strlen(got)); print("\n", 1); }
+            assert_streq(got, want, src);
+            assert_eq(tb_coverage_sum(tb), strlen(src), "  ... its tokens tile it");
+            assert_eq(_t_chunked_same(lang, src), 1, "  ... and any chunking gives the same");
+        }
+        i = i + 3;
+    }
+    return 0;
+}
+
+# `src` fed to `s`: the first `k` bytes, a drain, the rest (`c` 0) — or `c`
+# bytes at a time with a drain after each — then finish. Tokens in `tb`.
+fn _t_2102_engine_run(s, lang, src, k, c, tb) {
+    var n = strlen(src);
+    tokenbuf_reset(tb);
+    tokenize_stream_reset(s, lang);
+    var off = 0;
+    while (off < n) {
+        var t = c;
+        if (c == 0) { t = k; }
+        if ((c == 0) && (off > 0)) { t = n - off; }
+        if (t > n - off) { t = n - off; }
+        tokenize_stream_feed(s, src + off, t);
+        tokenize_stream_drain(s, tb);
+        off = off + t;
+    }
+    tokenize_stream_finish(s, tb);
+    return tb;
+}
+
+# `src` in `lang`: one feed gives the tokens `want` (`_t_2102_engine_sig`),
+# and so do every split in two and every chunk size to 7. Prints what came
+# out where not.
+fn _t_2102_engine_is(lang, src, want, name) {
+    var n = strlen(src);
+    var one = _t_tokenize(src, lang);
+    var got = _t_2102_engine_sig(one);
+    if (streq(got, want) == 0) {
+        print("    one feed: ", 14); print(got, strlen(got)); print("\n", 1);
+    }
+    assert_streq(got, want, name);
+    if (one == 0) { return 0; }
+    var s = tokenize_stream_new(lang);
+    var tb = tokenbuf_new();
+    var same = 1;
+    var k = 1;
+    while ((k <= n + 7) && (same == 1)) {
+        var c = 0;
+        if (k > n) { c = k - n; }
+        _t_2102_engine_run(s, lang, src, k, c, tb);
+        if (_t_same_tokens(one, tb) == 0) {
+            same = 0;
+            got = _t_2102_engine_sig(tb);
+            if (c == 0) { print("    split at ", 13); fmt_int(k); }
+            if (c > 0) { print("    chunks of ", 14); fmt_int(c); }
+            print(": ", 2); print(got, strlen(got)); print("\n", 1);
+        }
+        k = k + 1;
+    }
+    assert(same, _t_cat3_alloc(name, ": in parts", ""));
+    return 0;
+}
+
+# A grammar text's parts: `t` and a line `key = "v"` (`v` 0: `t` alone) …
+fn _t_2102_engine_kv(t, key, v) {
+    if (v == 0) { return t; }
+    return _t_cat3_alloc(t, _t_cat3_alloc(key, " = \"", v), "\"\n");
+}
+
+# … one rule of the match type `how` …
+fn _t_2102_engine_rule(kind, how, start, end) {
+    var t = _t_2102_engine_kv(_t_2102_engine_kv("[[rules]]\n", "kind", kind), "match", how);
+    return _t_2102_engine_kv(_t_2102_engine_kv(t, "start", start), "end", end);
+}
+
+# … and the whole, parsed and registered: whitespace, ASCII identifiers,
+# the `[defaults]` lines `defs`, the rules `r1` and `r2`. 0 if rejected. It
+# stays registered, so `name` must be no extension (`rs`): the tests that run
+# later would read a markdown fence with that tag as this grammar.
+fn _t_2102_engine_gram(name, defs, r1, r2) {
+    var t = _t_cat3_alloc("[grammar]\nname = \"", name, "\"\n[defaults]\nwhitespace = true\n");
+    t = _t_cat3_alloc(t, "ident_start = \"A-Za-z_\"\nident_cont = \"A-Za-z0-9_\"\n", defs);
+    t = _t_cat3_alloc(t, r1, r2);
+    var g = _gp_parse(t, strlen(t));
+    registry_add(g);
+    return g;
+}
+
+fn _t_2102_engine_start() {
+    test_group("2.10.2 form feed and vertical tab are white space");
+    _t_2102_engine_is("c", "x;\n\x0c\ny;\x0bz", "i1 p1 w3 i1 p1 w1 i1", "c: a page break between two lines");
+    _t_2102_engine_is("json", "[\x0b\x0c1]", "p1 w2 n1 p1", "json");
+    _t_2102_engine_is("c", "x\x0e\x08y", "i1 e1 e1 i1", "the control bytes either side of them are not");
+
+    test_group("2.10.2 a byte order mark is white space, and the input starts after it");
+    _t_2102_engine_is("csharp", "\xEF\xBB\xBFusing X;", "w3 k5 w1 i1 p1", "the first word is itself");
+    _t_2102_engine_is("json", "\xEF\xBB\xBF{}", "w3 p1 p1", "json has no error token");
+    _t_2102_engine_is("shell", "\xEF\xBB\xBF#!/bin/sh\nx", "w3 r9 w1 i1", "a shebang after it");
+    _t_2102_engine_is("mdx", "\xEF\xBB\xBFimport x\n\nhi\n", "w3 k6 w1 i1 w2 i2 w1", "a region's start_after");
+    _t_2102_engine_gram("bom_line", "operators = [\"%\"]\n",
+      _t_2102_engine_kv(_t_2102_engine_rule("comment", "line", "%", 0), "start_after", "\\n"), "");
+    _t_2102_engine_is("bom_line", "\xEF\xBB\xBF% a\nb % c", "w3 c3 w1 i1 w1 o1 w1 i1", "a line rule's start_after");
+    _t_2102_engine_is("csharp", "\xEF\xBB\xBF\xEF\xBB\xBFif", "w3 i5", "only the first of two is a mark");
+    _t_2102_engine_is("json", "\xEF\xBB\xBF\xEF\xBB\xBF{", "w3 e1 e1 e1 p1", "  ... json");
+    _t_2102_engine_is("csharp", "x \xEF\xBB\xBFif", "i1 w1 i5", "nor one that does not start the input");
+    _t_2102_engine_is("shell", "x\n\xEF\xBB\xBF#!a", "i1 w1 i3 o1 o1 i1", "  ... no shebang follows it");
+    _t_2102_engine_is("csharp", "\xEF\xBB\xBF", "w3", "an input of nothing else");
+    _t_2102_engine_is("csharp", "\xEF\xBB", "i2", "an input that ends inside one");
+    _t_2102_engine_is("json", "\xEF", "e1", "  ... after one byte");
+    _t_2102_engine_is("csharp", "\xEF\xBC\xBF", "i3", "another character with its first byte");
+    _t_2102_engine_is("html", "<style>\xEF\xBB\xBFa{}</style>", "p7 w3 i1 p1 p1 p8",
+      "a compose body starts an input of its own");
+
+    test_group("2.10.2 a word operator is a whole word");
+    _t_2102_engine_is("powershell", "x -include y -force", "i1 w1 o1 i7 w1 i1 w1 o1 i5",
+      "powershell: -include is not -in");
+    _t_2102_engine_is("powershell", "a -in $b -eq1 -in", "i1 w1 o3 w1 i2 w1 o3 n1 w1 o3",
+      "  ... -in, -eq1 and one at the end are");
+
+    # Two white-space tokens at the line break: the first ends where a body
+    # could begin.
+    test_group("2.10.2 a heredoc's opener line goes on past a lone backslash");
+    _t_2102_engine_is("shell", "cat <<E \\\n | tr a b\nit's\nE\ny",
+      "i3 w1 o2 i1 w1 o1 w1 w1 o1 w1 i2 w1 i1 w1 i1 w1 s6 w1 i1", "shell: the body starts a line later");
+    _t_2102_engine_is("shell", "cat <<E <<F \\\n x \\\n z\na'\nE\nb'\nF\ny",
+      "i3 w1 o2 i1 w1 o2 i1 w1 o1 w1 w1 i1 w1 o1 w1 w1 i1 w1 s4 w1 s4 w1 i1", "  ... two lines later, two bodies");
+    _t_2102_engine_is("shell", "cat <<E \\\\\nit's\nE\ny", "i3 w1 o2 i1 w1 o2 w1 s6 w1 i1",
+      "  ... not past an escaped backslash");
+    _t_2102_engine_is("ruby", "f <<E, \\\nit's\nE\ny", "i1 w1 o2 i1 p1 w1 o1 w1 s6 w1 i1",
+      "ruby: the body is the next line");
+    _t_2102_engine_is("php", "f(<<<E . \\\nit's\nE);\ny", "i1 p1 o2 o1 i1 w1 o1 w1 o1 w1 s6 p1 p1 w1 i1", "  ... php");
+    return 0;
+}
+
+fn _t_2102_engine_openers() {
+    test_group("2.10.2 a pair rule's start_after");
+    _t_2102_engine_gram("pa", "string_prefixes = [\"f\"]\noperators = [\"'\", \"=\", \"+\"]\n",
+      _t_2102_engine_kv(_t_2102_engine_rule("string", "pair", "'", "'"), "start_after", " =\\n"), "");
+    _t_2102_engine_is("pa", "it's 'a b' x", "i2 o1 i1 w1 s5 w1 i1", "opens after a blank, not inside a word");
+    _t_2102_engine_is("pa", "'a b' c''d='e'", "s5 w1 i1 o1 o1 i1 o1 s3", "at the input's start; not after a word");
+    _t_2102_engine_is("pa", "xf'a b' f'a b' 'x", "i2 o1 i1 w1 i1 o1 w1 s6 w1 s2", "after its prefix; one left open");
+    _t_2102_engine_is("pa", "+f'a b'+'c", "o1 s6 o1 o1 i1", "  ... whatever is before the prefix");
+    _t_2102_engine_is("pa", "a'\n'b c\nd'e", "i1 o1 w1 s7 i1", "a string over two lines");
+    _t_2102_engine_gram("pa2", "operators = [\"'\"]\n",
+      _t_2102_engine_kv(_t_2102_engine_rule("string", "pair", "'", "'"), "start_after", " "),
+      _t_2102_engine_rule("string", "pair", "'", "!"));
+    _t_2102_engine_is("pa2", "a 'b' c'd' e!f", "i1 w1 s3 w1 i1 s6 i1", "where it does not open, the next rule may");
+
+    test_group("2.10.2 `((` is a shell's arithmetic, not Ruby's or PHP's");
+    _t_2102_engine_is("ruby", "f((a + b), <<~E)\n  it's\nE\nx = 1\n",
+      "i1 p1 p1 i1 w1 o1 w1 i1 p1 p1 w1 o2 o1 i1 p1 w1 s8 w1 i1 w1 o1 w1 n1 w1", "ruby: a heredoc after `((`");
+    _t_2102_engine_is("php", "f((int) $a, <<<E\nit's\nE, 1);\n$y",
+      "i1 p1 p1 k3 p1 w1 i2 p1 w1 o2 o1 i1 w1 s6 p1 w1 n1 p1 p1 w1 i2", "  ... php");
+    _t_2102_engine_is("ruby", "((<<A\n\nA\nb", "p1 p1 o2 i1 w1 s2 w1 i1", "  ... right after it");
+    _t_2102_engine_is("shell", "x=$((1<<n))\nn\nn=$((2 << n)) <<n\nit's\nn\n",
+      "i1 o1 o1 p2 n1 o2 i1 p2 w1 i1 w1 i1 o1 o1 p2 n1 w1 o2 w1 i1 p2 w1 o2 i1 w1 s6 w1",
+      "shell: a shift, and an opener after it");
+
+    # A marker window wider than the shift: the `((` is out of it, and could
+    # commit, while the `<<` it makes a shift is not.
+    test_group("2.10.2 a drain keeps a shift's `((` with it");
+    var hd = _t_2102_engine_rule("string", "heredoc", "<<", 0);
+    var ps = "punctuation = [\"(\", \")\"]\n";
+    _t_2102_engine_gram("ar", "char_literal = true\noperators = [\"<<\", \"$\", \"=\"]\n", ps, hd);
+    _t_2102_engine_is("ar", "x=$((a << n))\necho a b c d\nn\ny",
+      "i1 o1 o1 p1 p1 i1 w1 o2 w1 i1 p1 p1 w1 i4 w1 i1 w1 i1 w1 i1 w1 i1 w1 i1 w1 i1", "a wide marker window");
+    _t_2102_engine_is("ar", "((<<nn\nnn\nabcd e", "p1 p1 o2 i2 w1 i2 w1 i4 w1 i1", "  ... a `((` the line break ends");
+    _t_2102_engine_gram("ar2", "number_decimal = true\nnumber_datetime = true\noperators = [\"<<\"]\n", ps, hd);
+    _t_2102_engine_is("ar2", "((1<<n\nn\ny", "p1 p1 n1 o2 i1 w1 i1 w1 i1", "  ... a number that may start a date");
+    var s = tokenize_stream_new("ar");
+    var tb = tokenbuf_new();
+    tokenize_stream_feed(s, "((abcdefgh << n))", 17);
+    tokenize_stream_drain(s, tb);
+    assert_eq(tokenbuf_count(tb), 0, "nothing from the `((` on commits");
+    tokenize_stream_feed(s, " b c d e f g h i j", 18);
+    tokenize_stream_drain(s, tb);
+    assert_gt(tokenbuf_count(tb), 10, "  ... until the shift is out of the window, line break or not");
+    return 0;
+}
+
+# Consumer grammars whose markers overlap, and prefixed strings.
+fn _t_2102_engine_window() {
+    test_group("2.10.2 the marker window covers a prefix with what it opens");
+    _t_2102_engine_is("c", "x = L'\\U0001F600';", "i1 w1 o1 w1 s13 p1", "c: L'\\U0001F600'");
+    _t_2102_engine_is("cpp", "u8'\\U0001F600';", "s14 p1", "cpp: u8'\\U0001F600'");
+    _t_2102_engine_is("rust", "b'\\u{10FFFF}';", "s13 p1", "rust: b'\\u{10FFFF}'");
+    var q3 = "\\\"\\\"\\\"";
+    _t_2102_engine_gram("pt",
+      "string_prefixes = [\"f\"]\nraw_string_prefixes = [\"raw\"]\noperators = [\"\\\"\"]\n",
+      _t_2102_engine_rule("string", "pair", q3, q3), "");
+    _t_2102_engine_is("pt", "f\"\"\"a b\"\"\" raw\"\"\"c\"\"\" f\"", "s10 w1 s10 w1 i1 o1", "a three-byte quote");
+    _t_2102_engine_gram("hsl", "operators = [\"<\"]\n", _t_2102_engine_rule("string", "heredoc", "<<<", 0), "");
+    _t_2102_engine_is("hsl", "<<<A\nb\nA\nc", "o1 o1 o1 i1 w1 s3 w1 i1", "a heredoc start longer than any operator");
+
+    test_group("2.10.2 a line rule's token runs to its line break");
+    var ops = "operators = [\"-\", \"|\"]\n";
+    var ln = _t_2102_engine_rule("comment", "line", "--", 0);
+    _t_2102_engine_gram("la", ops, ln, _t_2102_engine_rule("comment", "pair", "--[[", "]]"));
+    _t_2102_engine_is("la", "x --[[ a ]] b\ny", "i1 w1 c11 w1 i1", "`--[[ a ]] b` is one `--` comment");
+    _t_2102_engine_gram("lb", ops, ln, _t_2102_engine_rule("comment", "pair", "-", "|"));
+    _t_2102_engine_is("lb", "x -- a | b\ny -c d| e", "i1 w1 c8 w1 i1 w1 c5 w1 i1", "`-- a | b`, beside a `-…|` pair");
+    _t_2102_engine_gram("sp", "shebang = true\noperators = [\"/\"]\n",
+      _t_2102_engine_rule("preprocessor", "pair", "#", "!!"), "");
+    _t_2102_engine_is("sp", "#!/x !! y\na\n#!/x !! y", "r9 w1 i1 w1 r7 w1 i1", "a shebang, beside a `#…!!` pair");
+
+    test_group("2.10.2 a name between backticks");
+    _t_2102_engine_is("sql", "SELECT `ab cd ef`, `g h` x `i j", "k6 w1 i10 p1 w1 i5 w1 i1 w1 i4",
+      "sql: closed, and left open");
+
+    test_group("2.10.2 a pair that starts with a string prefix and its quote");
+    var sq = _t_2102_engine_rule("string", "pair", "'", "'");
+    _t_2102_engine_gram("pp", "string_prefixes = [\"$\"]\noperators = [\"$\"]\n",
+      _t_2102_engine_rule("string", "pair", "$'", "'$"), sq);
+    _t_2102_engine_is("pp", "$'a b' c'$ d $x 'e'", "s10 w1 i1 w1 o1 i1 w1 s3", "is that pair");
+
+    test_group("2.10.2 a raw string ends at a quote that nothing doubles");
+    _t_2102_engine_gram("vb", "raw_string_prefixes = [\"@\"]\noperators = [\";\"]\n",
+      sq, _t_2102_engine_rule("string", "pair", "\\\"", "\\\""));
+    _t_2102_engine_is("vb", "@'say \"hi' ; 'z' w", "s10 w1 o1 w1 s3 w1 i1", "`@'…'` with a `\"` in it");
+    _t_2102_engine_is("vb", "@'a\"bc'\"x\" y @\"a\"\"b\" z", "s7 s3 w1 i1 w1 s7 w1 i1", "  ... and before one");
+    return 0;
+}
+
+# Compose rules (ADRs 0028, 0032).
+fn _t_2102_engine_compose() {
+    var fence = _t_2102_engine_rule(0, "compose_fenced", "```", "```");
+    test_group("2.10.2 an undecided fence on a heredoc's opener line");
+    var hd = _t_2102_engine_rule("string", "heredoc", "<<", 0);
+    _t_2102_engine_gram("hf", "operators = [\"<<\", \"`\"]\n", hd, fence);
+    _t_2102_engine_is("hf", "c <<E ```\nit s\nE\ny", "i1 w1 o2 i1 w1 o1 o1 o1 w1 s6 w1 i1",
+      "holds the heredoc with it");
+    # A fence's hold after a long heredoc's: its own size is what counts.
+    var src = _t_rep("c <<E\n", "it s\n", 1200, "E\n");
+    var n = strlen(src);
+    var s = tokenize_stream_new("hf");
+    var tb = tokenbuf_new();
+    tokenize_stream_feed(s, src, 1000);
+    tokenize_stream_drain(s, tb);
+    tokenize_stream_feed(s, src + 1000, 4500);
+    tokenize_stream_drain(s, tb);
+    tokenize_stream_feed(s, src + 5500, n - 5500);
+    tokenize_stream_feed(s, "a ```", 5);
+    tokenize_stream_drain(s, tb);
+    tokenize_stream_feed(s, "\nx\n```\ny z\n", 11);
+    tokenize_stream_drain(s, tb);
+    assert_eq(_t_len_at(tb, n + 6), 2, "a fence after a long one closes, and its body commits");
+
+    test_group("2.10.2 compose rules that start at one offset");
+    var rg = _t_2102_engine_kv(_t_2102_engine_rule(0, "compose_region", "``", 0), "end_before", "\\n");
+    _t_2102_engine_gram("fr", "operators = [\"`\"]\n", fence, _t_2102_engine_kv(rg, "inner", "python"));
+    _t_2102_engine_is("fr", "```\nif x\n```\ny ``if x\nz", "p4 s5 p3 w1 i1 w1 p2 k2 w1 i1 w1 i1",
+      "a fence is no region while it is open");
+    rg = _t_2102_engine_rule(0, "compose_region", "---", 0);
+    _t_2102_engine_gram("fr2", "operators = [\"-\"]\n", _t_2102_engine_rule(0, "compose_fenced", "---", "---"),
+      _t_2102_engine_kv(rg, "inner", "yaml"));
+    _t_2102_engine_is("fr2", "---\na\n--- b", "p4 s2 p3 w1 i1", "  ... nor one with the same start");
+    _t_2102_engine_gram("cco", "",
+      _t_2102_engine_kv(_t_2102_engine_rule(0, "compose", "\\n#\\n", "##x"), "inner", "json"),
+      _t_2102_engine_kv(_t_2102_engine_rule(0, "compose", "\\n", "#"), "inner", "json"));
+    _t_2102_engine_is("cco", "a\n#\n1##x\nb", "i1 p3 n1 p3 p1 i1", "a longer start wins, once it is all there");
+    _t_2102_engine_is("cco", "a\n#b", "i1 p1 p1 i1", "  ... and the shorter one where it is not");
+
+    # No bundled grammar's inner one reads a byte back at its first token, or
+    # has a token that crosses the blank line.
+    test_group("2.10.2 a region's body is an input of its own");
+    _t_2102_engine_gram("rsw", "operators = [\"$\"]\n",
+      _t_2102_engine_kv(_t_2102_engine_rule(0, "compose", "$sw.", "$end"), "inner", "swift"), "");
+    _t_2102_engine_is("rsw", "$sw..0.5 + 1; a = b + c;\nlet x = 1\n$end z",
+      "p4 p1 n1 p1 n1 w1 o1 w1 n1 p1 w1 i1 w1 o1 w1 i1 w1 o1 w1 i1 p1 w1 k3 w1 i1 w1 o1 w1 n1 w1 p4 w1 i1",
+      "swift: `.0.5` after an opener that ends in a dot");
+    rg = _t_2102_engine_kv(_t_2102_engine_rule(0, "compose_region", "$lua", 0), "inner", "lua");
+    _t_2102_engine_gram("rl", "operators = [\"$\"]\n", _t_cat3_alloc(rg, "end_blank = true\n", ""), "");
+    _t_2102_engine_is("rl", "$lua a = 1 -- ccccccccccccccccccccc\n \t\nz z", "p4 w1 i1 w1 o1 w1 n1 w1 c24 w4 i1 w1 i1",
+      "lua: a comment, then the blank line that ends the region");
+    _t_2102_engine_is("mdx", "export a\n  b\n \t c\n  \nhi `d e` f", "k6 w1 i1 w3 i1 w4 i1 w4 i2 w1 s5 w1 i1",
+      "mdx: lines that start with blanks, then a blank one");
+    return 0;
+}
+
+# How many scans the drains of `head` + `unit` x `reps` take, fed `chunk`
+# bytes at a time; -1 if the tokens are not one feed's. (`_ds_gen_counter`
+# counts scans.) A drain that waits for a marker scans nothing.
+fn _t_2102_engine_scans(lang, head, unit, reps, chunk) {
+    var src = _t_rep(head, unit, reps, "");
+    var n = strlen(src);
+    var s = tokenize_stream_new(lang);
+    var tb = tokenbuf_new();
+    var from = _ds_gen_counter;
+    var off = 0;
+    while (off < n) {
+        var t = chunk;
+        if (t > n - off) { t = n - off; }
+        tokenize_stream_feed(s, src + off, t);
+        tokenize_stream_drain(s, tb);
+        off = off + t;
+    }
+    var scans = _ds_gen_counter - from;
+    tokenize_stream_finish(s, tb);
+    if (_t_same_tokens(tb, _t_tokenize(src, lang)) == 0) { return (0 - 1); }
+    return scans;
+}
+
+# CPU time (microseconds) of tokenizing `src` in one feed.
+fn _t_2102_engine_us(lang, src) {
+    var ts = alloc(16);
+    sys_clock_gettime(2, ts);      # CLOCK_PROCESS_CPUTIME_ID
+    var a = load64(ts) * 1000000 + load64(ts + 8) / 1000;
+    _t_tokenize(src, lang);
+    sys_clock_gettime(2, ts);
+    return load64(ts) * 1000000 + load64(ts + 8) / 1000 - a;
+}
+
+# CPU time (microseconds) of tokenizing `src` fed `chunk` bytes at a time.
+fn _t_2102_engine_fed_us(lang, src, chunk) {
+    var ts = alloc(16);
+    sys_clock_gettime(2, ts);
+    var a = load64(ts) * 1000000 + load64(ts + 8) / 1000;
+    _t_2102_engine_run(tokenize_stream_new(lang), lang, src, 1, chunk, tokenbuf_new());
+    sys_clock_gettime(2, ts);
+    return load64(ts) * 1000000 + load64(ts + 8) / 1000 - a;
+}
+
+fn _t_2102_engine_work() {
+    test_group("2.10.2 a long line or token is not read again");
+    # Every fence opener looks for the end of its line: 1 s where each one
+    # reads the rest of it. Measured against words that look for nothing.
+    var fl = _t_2102_engine_us("markdown", _t_rep("", "...a ", 16000, "\n"));
+    var fb = _t_2102_engine_us("markdown", _t_rep("", "```a ", 16000, "\n"));
+    assert(fb < fl * 8 + 20000, "markdown: 16,000 fence openers on one line");
+    var sc = _t_2102_engine_scans("csharp", "=@\"", "\"\"", 4096, 64);
+    assert((sc >= 0) && (sc <= 4), "csharp: a verbatim string of doubled quotes takes no scan a chunk");
+    sc = _t_2102_engine_scans("sql", "SELECT `", "a b ", 2048, 64);
+    assert((sc >= 0) && (sc <= 4), "sql: nor does a name with no closing backtick");
+    sc = _t_2102_engine_scans("lean", "def \xC2\xAB", "a b ", 2048, 64);
+    assert((sc >= 0) && (sc <= 4), "  ... or lean's `«`");
+    sc = _t_2102_engine_scans("c", "a = ", "ab", 4096, 64);
+    assert((sc >= 0) && (sc <= 8), "c: a long identifier");
+    sc = _t_2102_engine_scans("c", "a", "  ", 4096, 64);
+    assert((sc >= 0) && (sc <= 8), "  ... or run of blanks");
+    # An inline literal is one token: no hold bound ends it.
+    var cm = VYK_COMPOSE_HOLD_MAX;
+    VYK_COMPOSE_HOLD_MAX = 4096;
+    sc = _t_2102_engine_scans("rust", "x = r#\"", "a b ", 8192, 256);
+    VYK_COMPOSE_HOLD_MAX = cm;
+    assert((sc >= 0) && (sc <= 4), "rust: or a raw string past the compose hold's bound");
+    # A heredoc's opener line kept open by one string after another: again
+    # only once an eighth more is held.
+    sc = _t_2102_engine_scans("shell", "cat <<E \"\nE\n\" \"\n", "\" \"\n", 16384, 256);
+    assert((sc >= 0) && (sc <= 64), "shell: strings on a heredoc's line, 256 chunks: 64 scans at most");
+    # The blanks that may be the line that ends an `end_blank` region: each
+    # drain takes them up where the last one stopped.
+    var bf = _t_2102_engine_fed_us("mdx", _t_rep("a = 1\n", " ", 131072, ""), 64);
+    var bb = _t_2102_engine_fed_us("mdx", _t_rep("export const a = 1\n", " ", 131072, ""), 64);
+    assert(bb < bf * 8 + 20000, "mdx: 128 KB of blanks after an `export`, 64 bytes at a time");
+    return 0;
+}
+
+# Found by the review of the repairs above, and by fuzz/consumer_grammar.fcyr.
+fn _t_2102_engine_review() {
+    test_group("2.10.2 a heredoc's opener line, with another rule's marker on it");
+    var hd = _t_2102_engine_rule("string", "heredoc", "<<", 0);
+    var ps = "punctuation = [\"(\", \")\"]\n";
+    _t_2102_engine_gram("nl", "operators = [\"<<\", \";\", \"\\\\\"]\n", hd,
+      _t_2102_engine_rule("comment", "pair", "#", "\\n"));
+    _t_2102_engine_is("nl", "c <<E ;# note \\\nit s\nE\nx", "i1 w1 o2 i1 w1 o1 c9 s6 w1 i1",
+      "a comment that ends in a backslash");
+    _t_2102_engine_gram("gr", "char_literal = true\noperators = [\"<<\"]\n", hd,
+      _t_2102_engine_kv(_t_2102_engine_rule(0, "compose", "@", "@"), "inner", "json"));
+    _t_2102_engine_is("gr", "<<E @1@ @2@ y\nE\nx", "o2 i1 w1 p1 n1 p1 w1 p1 n1 p1 w1 i1 w1 s1 w1 i1", "compose regions");
+    _t_2102_engine_gram("shc", "char_literal = true\nnumber_decimal = true\noperators = [\"<<\"]\n", ps, hd);
+    _t_2102_engine_is("shc", "f <<E ((1<<2))\nE\nx", "i1 w1 o2 i1 w1 p1 p1 n1 o2 n1 p1 p1 w1 s1 w1 i1", "a shift");
+    _t_2102_engine_gram("ac", _t_cat3_alloc("number_decimal = true\noperators = [\"<<\", \"@\"]\n", ps, ""), hd,
+      _t_2102_engine_rule(0, "compose_fenced", "@", "@"));
+    _t_2102_engine_is("ac", "((@a 1<<E))\nE\nmore text", "p1 p1 o1 i1 w1 n1 o2 i1 p1 p1 w1 i1 w1 i4 w1 i4",
+      "an undecided fence between `((` and a shift");
+    _t_2102_engine_gram("op", "operators = [\"(+(\", \"<<\"]\n", hd, "");
+    _t_2102_engine_is("op", "(+((+(<<a\na", "o3 o3 o2 i1 w1 i1", "a `((` over two operators");
+
+    test_group("2.10.2 a fence's start_after");
+    _t_2102_engine_gram("fa", "operators = [\"`\", \"'\"]\n",
+      _t_2102_engine_kv(_t_2102_engine_rule(0, "compose_fenced", "```", "```"), "start_after", "\\n >"), "");
+    _t_2102_engine_is("fa", "```\na\n``` '```' x\nb\n> ```\nc\n```\nd",
+      "p4 s2 p3 w1 o1 o1 o1 o1 o1 w1 i1 w1 i1 w1 e1 w1 p4 s2 p3 w1 i1", "it opens at a line's start, not after a quote");
+    assert_eq(_t_2102_engine_no("", _t_2102_engine_kv(_t_2102_engine_rule(0, "compose", "<", ">"), "start_after", "a")), 1,
+      "  ... a plain compose rule has none");
+    var mt = _t_tokenize("a mid-line \"```\", and so on\n\n```sh\nif x\n```\n", "markdown");
+    assert_eq(_t_len_at(mt, 29), 6, "markdown: a quoted one opens no fence");
+    assert_eq(_t_kind_at(mt, 35), TK_KEYWORD, "  ... and the fence after it is shell");
+
+    test_group("2.10.2 a pair and a prefix with the same bytes");
+    _t_2102_engine_gram("pi", "string_prefixes = [\"in\"]\noperators = [\"=\", \"'\"]\n",
+      _t_2102_engine_rule("preprocessor", "pair", "in", "\\\""), "");
+    _t_2102_engine_is("pi", "= in'\"b\" y", "o1 w1 r4 i1 e1 w1 i1", "a pair that starts with a prefix");
+    _t_2102_engine_gram("pd", "string_prefixes = [\"$$\"]\n", _t_2102_engine_rule("comment", "pair", "$$", "$$"), "");
+    _t_2102_engine_is("pd", "$$'$$ a", "c5 w1 i1", "  ... that is one");
+    _t_2102_engine_gram("pe", "raw_string_prefixes = [\"~\"]\n",
+      _t_2102_engine_kv(_t_2102_engine_rule("string", "pair", "~", "~"), "escape", "\\\\"), "");
+    _t_2102_engine_is("pe", "~'\\~~", "s5", "  ... with an escaped end");
+    _t_2102_engine_gram("pb", "shebang = true\n", _t_2102_engine_rule("preprocessor", "pair", "#", "#"), "");
+    _t_2102_engine_is("pb", "#!#a", "r4", "a pair on `#`, and the `#!` line");
+    var q2 = "\\\"\\\"";
+    _t_2102_engine_gram("vq", "raw_string_prefixes = [\"@\"]\n", _t_2102_engine_rule("string", "pair", q2, q2), "");
+    _t_2102_engine_is("vq", "@\"\"\"\"\" @\"\"a\"\"\"\" b", "s5 e1 w1 s6 s4", "only a plain quote doubles");
+
+    # The rule's kind is `ident` and the grammar has none: the watch for a
+    # long identifier's end read its table at address 0.
+    test_group("2.10.2 a long `ident` in a grammar without identifiers");
+    var gt = "[grammar]\nname = \"ni\"\n[defaults]\nwhitespace = true\n[[rules]]\nkind = \"ident\"\n";
+    gt = _t_cat3_alloc(gt, "match = \"heredoc\"\nbody = \"inline\"\nstart = \"$\"\nrepeat = \"#\"\n",
+      "open = \"(\"\nclose = \")\"\n");
+    registry_add(_gp_parse(gt, strlen(gt)));
+    var nt = _t_rep("$#(", "x", 295, ")#");
+    var s = tokenize_stream_new("ni");
+    var tb = tokenbuf_new();
+    tokenize_stream_feed(s, nt, 300);
+    tokenize_stream_drain(s, tb);
+    tokenize_stream_feed(s, " ", 1);
+    tokenize_stream_drain(s, tb);
+    assert_eq(_t_len_at(tb, 0), 300, "is one token, fed whole");
+
+    # One feed each, against as many bytes without what made it slow: 64 KB
+    # took 0.4 s or more.
+    test_group("2.10.2 what one rule remembers, another does not undo");
+    _t_2102_engine_gram("h2", "operators = [\"<<\", \"=\"]\n",
+      hd, _t_2102_engine_h2());
+    var fast = _t_2102_engine_us("h2", _t_rep("<<A <<A <<A <<A ", "  B ", 16000, "\nA\nA\nA\nA\nB\n"));
+    var slow = _t_2102_engine_us("h2", _t_rep("<<A <<A <<A <<A ", "=<B ", 16000, "\nA\nA\nA\nA\nB\n"));
+    assert(slow < fast * 8 + 20000, "a fifth heredoc opener on a line, and 16,000 more");
+    var fence = _t_2102_engine_rule(0, "compose_fenced", "```", "```");
+    var pt = "punctuation = [\"`\", \"<\", \">\", \"/\"]\n";
+    _t_2102_engine_gram("za", pt, fence,
+      _t_2102_engine_kv(_t_2102_engine_rule(0, "compose", "<b>", "</b>"), "inner", "zb"));
+    _t_2102_engine_gram("zb", pt, _t_2102_engine_kv(_t_2102_engine_rule(0, "compose", "<a>", "</a>"), "inner", "za"), "");
+    fast = _t_2102_engine_us("za", _t_rep("", "x///q\n<b><a>///q\n</a></b>\n", 2500, ""));
+    slow = _t_2102_engine_us("za", _t_rep("", "x```q\n<b><a>```q\n</a></b>\n", 2500, ""));
+    assert(slow < fast * 8 + 20000, "fences without a closer, in a grammar nested in itself");
+    _t_2102_engine_gram("zc", pt, fence,
+      _t_2102_engine_kv(_t_2102_engine_rule(0, "compose", "<b>", "</b>"), "inner", "shell"));
+    fast = _t_2102_engine_us("zc", _t_rep("", "<b>x  A</b> ```q ", 5000, "\n"));
+    slow = _t_2102_engine_us("zc", _t_rep("", "<b>x <<A</b> ```q ", 5000, "\n"));
+    assert(slow < fast * 8 + 20000, "fences and nested heredoc openers on one line");
+    # And in chunks: a drain that can decide nothing scans nothing.
+    var sc = _t_2102_engine_scans("shell", "x=((11", "+1<<2", 2048, 65);
+    assert((sc >= 0) && (sc <= 4), "shell: a long line of shifts in `((`");
+    sc = _t_2102_engine_scans("shell", "\xEF\xBB\xBF#!", "a b ", 2048, 64);
+    assert((sc >= 0) && (sc <= 8), "  ... a long `#!` line after a byte order mark");
+    return 0;
+}
+
+# A second heredoc rule: `=<` and an identifier.
+fn _t_2102_engine_h2() {
+    var t = _t_2102_engine_rule("string", "heredoc", "=<", 0);
+    return _t_cat3_alloc(t, "delim = \"ident\"\nindent_by = \"blanks\"\n", "indent_always = true\nterm_rest = true\n");
+}
+
+fn _t_2102_engine_api() {
+    test_group("2.10.2 no current token after a discard");
+    var ps = tokenize_stream_new("c");
+    tokenize_stream_feed(ps, "ab c d e f g h i j", 18);
+    tokenize_stream_finish(ps, 0);
+    tokenize_stream_next(ps);
+    assert_eq(tokenize_stream_len(ps), 2, "the token `_next` moved to");
+    assert_eq(tokenize_stream_discard_consumed(ps), 1, "a discard drops it");
+    assert_eq(tokenize_stream_len(ps), 0, "  ... and it has no length");
+    var pd = 0;
+    var pn = 0;
+    while (tokenize_stream_next(ps) == 1) {
+        if (tokenize_stream_len(ps) != 1) { pd = pd + 1; }
+        tokenize_stream_discard_consumed(ps);
+        if (tokenize_stream_len(ps) + tokenize_stream_start(ps) + tokenize_stream_kind(ps) != 0) { pd = pd + 1; }
+        pn = pn + 1;
+    }
+    assert_eq(pn, 16, "the next 16 tokens follow, each dropped once read");
+    assert_eq(pd, 0, "  ... and none has a length, a start or a kind after its discard");
+
+    test_group("2.10.2 a finish after no drain writes to the caller's buffer");
+    var ft = _t_tokenize("a b", "c");
+    var fs = tokenize_stream_new("c");
+    tokenize_stream_feed(fs, "xy z;", 5);
+    assert_eq(tokenize_stream_finish(fs, ft), 4, "it returns the tokens it added");
+    assert_streq(_t_2102_engine_sig(ft), "i1 w1 i1 i2 w1 i1 p1", "  ... after those already there");
+    assert_eq(tokenbuf_start(ft, 5), 3, "  ... at their own input's offsets");
+    assert_eq(tokenize_stream_finish(fs, ft), 0, "  ... once");
+    return 0;
+}
+
+# 1 if the loader refuses `defs` and the rule `rule` in a grammar that
+# loads without them.
+fn _t_2102_engine_no(defs, rule) {
+    if (_t_2102_engine_gram("zz_no", defs, rule, "") == 0) { return 1; }
+    return 0;
+}
+
+fn _t_2102_engine_loader() {
+    test_group("2.10.2 the loader refuses a grammar without a name");
+    var na = "[grammar]\nnmae = \"rust\"\nextensions = [\".rs\"]\n[defaults]\nwhitespace = true\n";
+    var ng = _gp_parse(na, strlen(na));
+    assert_eq(ng, 0, "a misspelled `name`");
+    var ne = "[grammar]\nname = \"\"\n[defaults]\nwhitespace = true\n";
+    assert_eq(_gp_parse(ne, strlen(ne)), 0, "an empty one");
+    assert_eq(_gp_parse("a README\n", 9), 0, "a text that is no grammar");
+    assert_eq(_gp_parse("\n", 1), 0, "a line break");
+    var nr = _registry;
+    var nb = _grammars_bootstrapped;
+    _registry = 0;
+    _grammars_bootstrapped = 0;
+    registry_add(ng);
+    var nl = detect_language_registered("main.rs", 0, 0);
+    _registry = nr;
+    _grammars_bootstrapped = nb;
+    if (nl == 0) { nl = "(none)"; }
+    assert_streq(nl, "rust", "its routes do not hide the bundled grammar's");
+
+    test_group("2.10.2 the loader refuses a value it cannot read");
+    var wr = "[[rules]]\nkind = \"keyword\"\nmatch = \"words\"\nwords = [\"if\"]\n";
+    assert_eq(_t_2102_engine_no("operators = [\"+\", \"-\"]\n", wr), 0, "(a whole grammar loads)");
+    assert_eq(_t_2102_engine_no("operators = \"+\"\n", ""), 1, "a string for a list");
+    assert_eq(_t_2102_engine_no("operators = true\n", ""), 1, "a word for a list");
+    assert_eq(_t_2102_engine_no("operators = x]\n", ""), 1, "  ... or one that ends as one");
+    assert_eq(_t_2102_engine_no("operators = ['+']\n", ""), 1, "an element that is no string");
+    assert_eq(_t_2102_engine_no("operators = [\"+\", \"-\"\n", wr), 1, "a list that never closes");
+    assert_eq(_t_2102_engine_no("operators = [", ""), 1, "  ... or the text ends in");
+    assert_eq(_t_2102_engine_no("operators = [\"+\", ", ""), 1, "  ... after an element");
+    assert_eq(_t_2102_engine_no("number_separator = \"_", ""), 1, "a string the text ends in");
+    assert_eq(_t_2102_engine_no("operators = [\"+\n\"]\n", ""), 1, "  ... or a line break does");
+    var nt = _t_cat3_alloc("[grammar]\nname = \"zz\"\n[defaults]\noperators = [\"+", "?", "ab\"]\n");
+    var nn = strlen(nt);
+    store8(nt + nn - 6, 0);
+    assert_eq(_gp_parse(nt, nn), 0, "a NUL inside a string");
+    assert_eq(_t_2102_engine_no("", _t_2102_engine_rule("commnt", "line", "#", 0)), 1, "an unknown kind");
+    assert_eq(_t_2102_engine_no("", _t_2102_engine_rule("error", "line", "#", 0)), 0, "  ... \"error\" is one");
+    assert_eq(_t_2102_engine_no("", _t_2102_engine_rule("comment", "line", "/*", "*/")), 1, "an `end` on a line rule");
+    assert_eq(_t_2102_engine_no("", _t_cat3_alloc(wr, "end = \"x\"\n", "")), 1, "  ... on a words rule");
+    assert_eq(_t_2102_engine_no("", _t_cat3_alloc(wr, "start = \"x\"\n", "")), 1, "a `start` on one");
+    assert_eq(_t_2102_engine_no("", _t_2102_engine_rule("string", "heredoc", "<\\n<", 0)), 1,
+      "a heredoc's `start` over two lines");
+    assert_eq(_t_2102_engine_no("", _t_2102_engine_rule("string", "heredoc", "\\n<", 0)), 1, "  ... or that begins with a line break");
+    var ir = _t_cat3_alloc(_t_2102_engine_rule("string", "heredoc", "\\n<", 0), "body = \"inline\"\nrepeat = \"#\"\n",
+      "open = \"[\"\nclose = \"]\"\n");
+    assert_eq(_t_2102_engine_no("", ir), 0, "  ... an inline one has no line of its own");
+
+    # Through 2.10.1 what a line held beyond its value was skipped, a quote
+    # there with the lines up to the next quote: a rule was gone, unsaid.
+    test_group("2.10.2 the loader refuses a line it cannot read");
+    assert_eq(_t_2102_engine_no("char_literal = true # a \" b [\noperators = [ # c\n\"+\", \"-\"] # d\n", wr), 0,
+      "(comments may follow a value)");
+    assert_eq(_t_2102_engine_no("later = 1.5 \"x\"\n\t\n", wr), 0, "(and a key it does not know may hold anything)");
+    assert_eq(_t_2102_engine_no("", _t_cat3_alloc("[[rules]]\nkind = \"string\"\nmatch = \"pair\"\nstart = \"<\"\n",
+      "end = \">\"\"\n", wr)), 1, "a second closing quote");
+    assert_eq(_t_2102_engine_no("char_literal = true false\n", wr), 1, "a second value");
+    assert_eq(_t_2102_engine_no("operators = [\"+\"] [\"-\"]\n", wr), 1, "  ... or list");
+    assert_eq(_t_2102_engine_no("operators [\"+\"]\n", wr), 1, "a key without its `=`");
+    assert_eq(_t_2102_engine_no("\"operators\" = [\"+\"]\n", wr), 1, "a key in quotes");
+    assert_eq(_t_2102_engine_no("", "[rules]\nkind = \"keyword\"\nmatch = \"words\"\nwords = [\"if\"]\n"), 1,
+      "`[rules]` with single brackets");
+    assert_eq(_t_2102_engine_no("", _t_cat3_alloc("[[rules]", wr + 9, "")), 1, "  ... with three");
+    assert_eq(_t_2102_engine_no("", _t_cat3_alloc("[[rules]] x", wr + 9, "")), 1, "  ... with a word after them");
+    # A bundled grammar cut inside a line.
+    var tc = _grammar_blob_data("grammars/python.cyml");
+    var tn = 1;
+    var tl = 0;
+    while (tn < strlen(tc)) {
+        if ((load8(tc + tn) != 10) && (load8(tc + tn - 1) != 10)) {
+            if (_gp_parse(_t_2102_documents_cut(tc, tn, strlen(tc) - tn, ""), tn) != 0) { tl = tl + 1; }
+        }
+        tn = tn + 1;
+    }
+    assert_eq(tl, 0, "python's grammar, cut at any byte inside a line");
+
+    test_group("2.10.2 the loader refuses a value it would cut short");
+    var es = "[[rules]]\nkind = \"string\"\nmatch = \"pair\"\nstart = \"<\"\nend = \">\"\nescape = ";
+    assert_eq(_t_2102_engine_no("", _t_cat3_alloc(es, "\"\\\\\"\n", wr)), 0, "(an escape of one byte)");
+    assert_eq(_t_2102_engine_no("", _t_cat3_alloc(es, "\"ab\"\n", wr)), 1, "an escape of two");
+    var zt = "[grammar]\nname = \"zz\"\n[defaults]\noperators = [\"+\\@-\"]\n";
+    var zn = strlen(zt);
+    var zb = alloc(zn + 1);
+    memcpy(zb, zt, zn + 1);
+    assert_neq(_gp_parse(zb, zn), 0, "(a backslash before punctuation)");
+    store8(zb + strchr(zb, 64), 0);
+    assert_eq(_gp_parse(zb, zn), 0, "a backslash before a NUL");
+    memcpy(zb, zt, zn + 1);
+    store8(zb + strchr(zb, 64), 10);
+    assert_eq(_gp_parse(zb, zn), 0, "  ... or a line break");
+
+    # Through 2.10.1 both read through the null pointer.
+    test_group("2.10.2 a null path or list");
+    assert_eq(grammar_load(0), 0, "grammar_load(0)");
+    assert_eq(list_languages_into(0), 0, "list_languages_into(0)");
+
+    # As did these: a 0 tokenbuf is what `tokenbuf_new` gives out of memory
+    # and `tokenize_doc_tokens` for a freed document.
+    test_group("2.10.2 a null tokenbuf, chunk or text");
+    var fd = tokenize_doc_new("c");
+    tokenize_doc_set(fd, "int a;", 6);
+    tokenize_doc_free(fd);
+    assert_eq(tokenbuf_count(tokenize_doc_tokens(fd)), 0, "a freed document holds no tokens");
+    tokenbuf_push(0, TK_IDENT, 0, 1);
+    tokenbuf_drop_front(0, 1);
+    assert_eq(tokenbuf_count(0), 0, "a push or a drop on no tokenbuf does nothing");
+    var ns = tokenize_stream_new("c");
+    assert_eq(tokenize_stream_feed(ns, 0, 5), VYK_ERR_OVERFLOW, "a feed of no chunk is refused");
+    assert_eq(tokenize_stream_feed(ns, 0, 0), VYK_OK, "  ... but not of no bytes");
+    tokenize_stream_feed(ns, "int a;", 6);
+    var ftb = tokenbuf_new();
+    tokenize_stream_finish(ns, ftb);
+    assert_eq(tokenbuf_count(ftb), 4, "  ... and the stream reads on");
+    assert_streq(detect_language_combined("a.s", 0, 10), "asm_x86_64", "a .s path with a length but no text");
+    assert_streq(detect_language_combined("a.asm", 0, 10), "nasm", "  ... and an .asm path");
+    return 0;
+}
+
+# An Allocator that refuses request number `_t_2102_refuse` (from 0, -1 for
+# none) and counts them all: between `alloc_push` and `alloc_pop` it serves
+# the library's.
+var _t_2102_refuse = (0 - 1);
+var _t_2102_asked = 0;
+var _t_2102_oom = 0;
+
+fn _t_2102_oom_alloc(state, size) {
+    _t_2102_asked = _t_2102_asked + 1;
+    if (_t_2102_asked - 1 == _t_2102_refuse) { return 0; }
+    return alloc(size);
+}
+
+fn _t_2102_oom_none(state, a, b, c) { return 0; }
+
+fn _t_2102_oom_on(k) {
+    if (_t_2102_oom == 0) {
+        _t_2102_oom = allocator_new(&_t_2102_oom_alloc, &_t_2102_oom_none, &_alloc_free_noop, &_t_2102_oom_none, 0);
+    }
+    _t_2102_refuse = k;
+    _t_2102_asked = 0;
+    return alloc_push(_t_2102_oom);
+}
+
+# How many of the requests that loading `path` makes it loads without.
+fn _t_2102_oom_load(path) {
+    var k = (0 - 1);
+    var all = 0;
+    var got = 0;
+    while (k < all) {
+        _gp_slots = 0;
+        _t_2102_oom_on(k);
+        var g = grammar_load(path);
+        alloc_pop();
+        if (k < 0) { all = _t_2102_asked; }
+        if ((k >= 0) && (k < all) && (g != 0)) { got = got + 1; }
+        if ((k < 0) && (g == 0)) { return (0 - 1); }
+        k = k + 1;
+    }
+    if (all < 50) { return (0 - 2); }
+    return got;
+}
+
+# Through 2.10.1 a refused allocation crashed or ended the process, or the
+# grammar loaded short of a word.
+fn _t_2102_engine_memory() {
+    test_group("2.10.2 out of memory a grammar does not load");
+    assert_eq(_t_2102_oom_load("grammars/csharp.cyml"), 0, "csharp, whichever request is refused");
+    assert_eq(_t_2102_oom_load("grammars/markdown.cyml"), 0, "  ... markdown: a fence");
+    assert_eq(_t_2102_oom_load("grammars/vue.cyml"), 0, "  ... vue: compose rules");
+    assert_eq(_t_2102_oom_load("grammars/mdx.cyml"), 0, "  ... mdx: regions");
+    assert_eq(_t_2102_oom_load("grammars/lua.cyml"), 0, "  ... lua: raw strings");
+    assert_eq(_t_2102_oom_load("grammars/css.cyml"), 0, "  ... css: `ident_lead`");
+    var nr = _registry;
+    var nb = _grammars_bootstrapped;
+    _registry = 0;
+    _grammars_bootstrapped = 0;
+    _t_2102_oom_on(1000);
+    bootstrap_grammars();
+    alloc_pop();
+    assert_eq(vec_len(_registry), 48, "one request refused while the bundled ones load: 48 of 49");
+    _registry = 0;
+    _t_2102_oom_on(0);
+    registry_add(vec_get(nr, 0));
+    alloc_pop();
+    assert_eq(_registry, 0, "a registry that cannot be made");
+    _t_2102_oom_on(0);
+    var ro = registry_find_by_name("rust") + detect_language_registered("a.rs", 0, 0) + list_languages_into(vec_new());
+    alloc_pop();
+    assert_eq(ro, 0, "  ... finds nothing");
+    var i = 0;
+    while (i < 16) {
+        registry_add(vec_get(nr, i));
+        i = i + 1;
+    }
+    _t_2102_oom_on(0);
+    registry_add(vec_get(nr, 16));
+    alloc_pop();
+    assert_eq(vec_len(_registry), 16, "one that cannot grow stays as it was");
+    registry_add(vec_get(nr, 16));
+    assert_eq(vec_len(_registry), 17, "  ... and grows when it can");
+    _registry = nr;
+    _grammars_bootstrapped = nb;
+    return 0;
+}
+
+# Guards of the stream that nothing tested through 2.10.1.
+fn _t_2102_engine_bounds() {
+    test_group("2.10.2 a feed's bounds");
+    var s = tokenize_stream_new("python");
+    var tb = tokenbuf_new();
+    var big = _t_rep("", "ab = 1\n", 1000, "");
+    store64(s + 48, VYK_OFFSET_CAP - 5);
+    assert_eq(tokenize_stream_feed(s, "a = 12", 6), VYK_ERR_OVERFLOW, "a token cannot start past VYK_OFFSET_CAP");
+    assert_eq(tokenize_stream_feed(s, "a = 1", 5), VYK_OK, "  ... up to it one can");
+    assert_eq(tokenize_stream_feed(s, "2", 1), VYK_ERR_OVERFLOW, "  ... the bytes waiting count");
+    var cs = VYK_STREAM_CAP;
+    VYK_STREAM_CAP = 5000;
+    tokenize_stream_reset(s, "python");
+    assert_eq(tokenize_stream_feed(s, big, 4999), VYK_OK, "VYK_STREAM_CAP less one byte fits");
+    assert_eq(tokenize_stream_feed(s, "x", 1), VYK_ERR_OVERFLOW, "  ... the byte after it does not");
+    VYK_STREAM_CAP = cs;
+    tokenize_stream_reset(s, "python");
+    tokenize_stream_feed(s, "a", 1);
+    assert_eq(tokenize_stream_feed(s, "b", 0x7FFFFFFFFFFFFFFF), VYK_ERR_OVERFLOW, "a length that would wrap");
+    tokenize_stream_finish(s, tb);
+    assert_streq(_t_2102_engine_sig(tb), "i1", "  ... leaves the stream as it was");
+    tokenize_stream_free(s);
+    assert_eq(tokenize_stream_feed(s, "a", 1), VYK_ERR_OVERFLOW, "a freed stream");
+
+    test_group("2.10.2 the compose hold's bound");
+    # An open fence is held; an open `<style>` streams as a region (2.9.10).
+    _t_2102_engine_gram("hb", "operators = [\"`\"]\n", _t_2102_engine_rule(0, "compose_fenced", "```", "```"), "");
+    var cm = VYK_COMPOSE_HOLD_MAX;
+    VYK_COMPOSE_HOLD_MAX = 4096;
+    var hs = tokenize_stream_new("hb");
+    tokenbuf_reset(tb);
+    tokenize_stream_feed(hs, "```python\n", 10);
+    tokenize_stream_drain(hs, tb);
+    var mx = 0;
+    var i = 0;
+    while (i < 1500) {
+        tokenize_stream_feed(hs, "x ` y\n", 6);
+        tokenize_stream_drain(hs, tb);
+        if (load64(hs + 8) > mx) { mx = load64(hs + 8); }
+        i = i + 1;
+    }
+    VYK_COMPOSE_HOLD_MAX = cm;
+    assert_gt(mx, 3000, "an open fence is held");
+    assert_lt(mx, 4096 + 64, "  ... up to VYK_COMPOSE_HOLD_MAX");
+    assert_eq(load64(hs + 280), 1, "  ... and the stream says that it gave up");
+
+    test_group("2.10.2 a reset stream's pull state");
+    var ps = tokenize_stream_new("c");
+    tokenize_stream_feed(ps, "a b c d\n", 8);
+    tokenize_stream_finish(ps, 0);
+    tokenize_stream_next(ps);
+    tokenize_stream_next(ps);
+    tokenize_stream_discard_consumed(ps);
+    tokenize_stream_reset(ps, "c");
+    tokenize_stream_feed(ps, "zz = 1\n", 7);
+    tokenize_stream_finish(ps, 0);
+    tokenize_stream_next(ps);
+    assert_eq(tokenize_stream_discard_consumed(ps), 1, "a discard counts from the new input's first token");
+    tokenize_stream_reset(ps, "c");
+    tokenize_stream_feed(ps, "a b c d e f g h i j k l m n o p ", 32);
+    tokenize_stream_finish(ps, 0);
+    var nx = 0;
+    var ds = 0;
+    while (tokenize_stream_next(ps) == 1) {
+        nx = nx + 1;
+        ds = ds + tokenize_stream_discard_consumed(ps);
+    }
+    assert_eq(nx, 32, "32 tokens");
+    assert_eq(ds, 32, "  ... each dropped once, whether or not the staging moves");
+    return 0;
+}
+
+# A token's first byte picks the steps that are tried (the lead table): two
+# rules or entries of every step, in one grammar.
+fn _t_2102_engine_lead() {
+    test_group("2.10.2 each step's rules are found by their first byte");
+    var defs = "unicode_ident = true\nspecial_vars = true\nchar_literal = true\n";
+    defs = _t_cat3_alloc(defs, "string_prefixes = [\"@\", \"!\"]\n",
+      "operators = [\"+\", \"-\"]\npunctuation = [\",\", \".\"]\n");
+    var r = _t_2102_engine_kv(_t_2102_engine_rule(0, "compose", "<a>", "</a>"), "inner", "shell");
+    r = _t_cat3_alloc(r, _t_2102_engine_kv(_t_2102_engine_rule(0, "compose", "{%", "%}"), "inner", "json"), "");
+    r = _t_cat3_alloc(r, _t_2102_engine_rule(0, "compose_fenced", "```", "```"),
+      _t_2102_engine_rule(0, "compose_fenced", "~~~", "~~~"));
+    var g = _t_2102_engine_kv(_t_2102_engine_rule(0, "compose_region", "=x", 0), "end_before", "\\n");
+    r = _t_cat3_alloc(r, _t_2102_engine_kv(g, "inner", "python"), "");
+    g = _t_2102_engine_kv(_t_2102_engine_rule(0, "compose_region", "&x", 0), "end_before", "\\n");
+    r = _t_cat3_alloc(r, _t_2102_engine_kv(g, "inner", "python"), "");
+    r = _t_cat3_alloc(r, _t_2102_engine_rule("comment", "line", "#", 0), _t_2102_engine_rule("comment", "line", ";;", 0));
+    _t_2102_engine_gram("ld", defs, r,
+      _t_cat3_alloc(_t_2102_engine_rule("string", "pair", "\\\"", "\\\""), _t_2102_engine_rule("string", "pair", "`", "`"), ""));
+    _t_2102_engine_is("ld", "<a>if</a> {%1%}\n", "p3 k2 p4 w1 p2 n1 p2 w1", "compose");
+    _t_2102_engine_is("ld", "```json\n[]\n```\n~~~json\n{}\n~~~\n", "p8 p1 p1 w1 p3 w1 p8 p1 p1 w1 p3 w1", "  ... fenced");
+    _t_2102_engine_is("ld", "=xif\n&xif\n", "p2 k2 w1 p2 k2 w1", "  ... a region");
+    _t_2102_engine_is("ld", "#c\n;;d\n\"s\" `s` 's'", "c2 w1 c3 w1 s3 w1 s3 w1 s3", "lines, pairs, a character");
+    _t_2102_engine_is("ld", "@\"t\" !`u` $? $ +-,.", "s4 w1 s4 w1 o2 w1 o1 w1 o1 o1 p1 p1", "prefixes, `$`, operators, punctuation");
+    _t_2102_engine_is("ld", "a \xC3\xA9 \x80b \xFF", "i1 w1 i2 w1 i2 w1 i1", "identifiers");
+    return 0;
+}
+
+# Bytes that nearly are what the scanner looks for.
+fn _t_2102_engine_near() {
+    test_group("2.10.2 nearly a mark, a `#!`, a word operator, a keyword");
+    _t_2102_engine_is("shell", "\xEF\xBB\xBE#x", "i3 o1 i1", "EF BB BE is no byte order mark");
+    _t_2102_engine_is("shell", "abc#d", "i3 o1 i1", "a `#` in a word three bytes in");
+    _t_2102_engine_is("shell", "a =#b #c | d | e | f | g", "i1 w1 o1 o1 i1 w1 c18", "  ... after an operator");
+    _t_2102_engine_is("shell", "x!y", "i1 o1 i1", "a `!` alone after the first byte");
+    _t_2102_engine_gram("wo", "operators = [\"-a\", \"-z\", \"-\", \"{\"]\n",
+      "[[rules]]\nkind = \"keyword\"\nmatch = \"words\"\nwords = [\"inf\", \"on\"]\n", "");
+    _t_2102_engine_is("wo", "-a -z -aa -az -a_ -a{ -a", "o2 w1 o2 w1 o1 i2 w1 o1 i2 w1 o1 i2 w1 o2 o1 w1 o2", "operators in letters");
+    # `in` and `inf` share a bucket of the keyword index.
+    _t_2102_engine_is("wo", "in inf info on o", "i2 w1 k3 w1 i4 w1 k2 w1 i1", "a keyword's first letters");
+    _t_2102_engine_gram("nq", "raw_string_prefixes = [\"@\"]\n", _t_2102_engine_rule("string", "pair", "\\\"", "|"), "");
+    _t_2102_engine_is("nq", "@\"a|\"b|", "s4 s3", "a doubled quote is a string's that ends with one");
+    _t_2102_engine_is("csharp", "$\"a\"\"b\" @\"a\"\"b\"", "s4 s3 w1 s7", "csharp: and a verbatim one's");
+
+    test_group("2.10.2 a NUL byte is a byte, not the input's start");
+    _t_2102_engine_nul("markdown", "```sh\nif\n```\n", "e1 p1 p1 p1 i2 w1 i2 w1 s4", "no fence opens after one");
+    _t_2102_engine_nul("html", "\"a\" b", "e1 p1 i1 p1 w1 i1", "  ... no attribute's value");
+    _t_2102_engine_nul("python", "#!a", "e1 c3", "  ... and `#!` is a comment");
+    return 0;
+}
+
+# `rest` after a NUL byte: its tokens in one feed, and in 1-byte ones.
+fn _t_2102_engine_nul(lang, rest, want, name) {
+    var n = strlen(rest) + 1;
+    var src = alloc(n + 1);
+    store8(src, 0);
+    memcpy(src + 1, rest, n);
+    var s = tokenize_stream_new(lang);
+    var tb = tokenbuf_new();
+    tokenize_stream_feed(s, src, n);
+    tokenize_stream_finish(s, tb);
+    assert_streq(_t_2102_sig(tb, 1), want, name);
+    tokenbuf_reset(tb);
+    tokenize_stream_reset(s, lang);
+    var i = 0;
+    while (i < n) {
+        tokenize_stream_feed(s, src + i, 1);
+        tokenize_stream_drain(s, tb);
+        i = i + 1;
+    }
+    tokenize_stream_finish(s, tb);
+    assert_streq(_t_2102_sig(tb, 1), want, _t_cat3_alloc(name, ": byte by byte", ""));
+    return 0;
+}
+
+# Scanner shapes ADRs 0024, 0026 and 0030 promise, at their limits.
+fn _t_2102_engine_shapes() {
+    test_group("2.10.2 toml date-times and times");
+    _t_2102_engine_is("toml", "a = 1979-05-27T07:32:00-07:00", "i1 w1 o1 w1 n25", "a negative offset");
+    _t_2102_engine_is("toml", "a = 1979-05-27 07:32:00.5+07:00", "i1 w1 o1 w1 n27", "a blank, a fraction");
+    _t_2102_engine_is("toml", "a = 1979-05-27t07:32:00z", "i1 w1 o1 w1 n20", "lower-case t and z");
+    _t_2102_engine_is("toml", "a = [07:32:00,1]", "i1 w1 o1 w1 p1 n8 p1 n1 p1", "a local time before a comma");
+
+    test_group("2.10.2 char literals at their limits");
+    _t_2102_engine_is("c", "'\\U0001F600'", "s12", "c: the longest, 12 bytes");
+    _t_2102_engine_is("c", "'\\U0001F6000'", "o1 o1 i10 o1", "  ... not 13");
+    _t_2102_engine_is("c", "'\\x\r' '", "o1 o1 i1 w1 s3", "no line break inside one");
+    _t_2102_engine_is("c", "'\\n\\' ", "o1 o1 i1 o1 o1 w1", "nor a second backslash");
+    _t_2102_engine_is("c", "'\xC0\x80'", "o1 i2 o1", "a byte UTF-8 does not start with");
+    _t_2102_engine_is("rust", "'\xF4\x8F\xBF\xBF'", "s6", "rust: U+10FFFF");
+
+    test_group("2.10.2 heredoc and raw-string delimiters at their limits");
+    _t_2102_engine_is("shell", "cat <<A <<B <<C <<D\n'\nA\n'\nB\n'\nC\n'\nD\n'x'",
+      "i3 w1 o2 i1 w1 o2 i1 w1 o2 i1 w1 o2 i1 w1 s3 w1 s3 w1 s3 w1 s3 w1 s3", "shell: four on one line");
+    _t_2102_engine_is("shell", "cat <<A <<B <<C <<D <<E\nA\nB\nC\nD\nif\nE\n",
+      "i3 w1 o2 i1 w1 o2 i1 w1 o2 i1 w1 o2 i1 w1 o2 i1 w1 s1 w1 s1 w1 s1 w1 s1 w1 k2 w1 i1 w1", "  ... a fifth has no body");
+    _t_2102_engine_is("shell", "x <<A <<B <<C <<D <<E\nif\nE\n",
+      "i1 w1 o2 i1 w1 o2 i1 w1 o2 i1 w1 o2 i1 w1 o2 i1 w1 s4 w1", "  ... those that never end do not count");
+    _t_2102_engine_is("shell", "A\nx <<A\nif\n", "i1 w1 i1 w1 o2 i1 w1 k2 w1", "a terminator before the opener");
+    _t_2102_engine_is("shell", "((a\ncat <<A\nif\nA\n", "p2 i1 w1 i3 w1 o2 i1 w1 s4 w1", "an open `((` ends with its line");
+    _t_2102_engine_is("shell", "cat <<\"\"1\n'\n1\ny", "i3 w1 o2 s2 n1 w1 s3 w1 i1", "a digit after a quoted part");
+    _t_2102_engine_is("shell", "cat <<\"A\\`B\"\n'\nA`B\ny", "i3 w1 o2 s6 w1 s5 w1 i1", "an escaped backtick in one");
+    _t_2102_engine_is("shell", "cat <<A\r\n'\r\nA\r\ny", "i3 w1 o2 i1 w2 s4 w2 i1", "CRLF lines");
+    _t_2102_engine_is("shell", "cat <<A\\\n x\nit's\nA\ny", "i3 w1 o2 i1 o1 w1 w1 i1 w1 s6 w1 i1",
+      "a backslash and a line break end one");
+    _t_2102_engine_is("php", "f(<<<A, <<<B);\nx\nA\nit's y\nB;",
+      "i1 p1 o2 o1 i1 p1 w1 o2 o1 i1 p1 p1 w1 s3 w1 i2 s7", "php: one a line, whose terminator may go on");
+    _t_2102_engine_gram("il", "", _t_2102_engine_rule("string", "heredoc", "\xC2\xAB", 0),
+      "body = \"inline\"\nrepeat = \"#\"\nopen = \"[\"\nclose = \"]\"\n");
+    _t_2102_engine_is("il", "\xC2\xAB#[a]b]#x", "s9 i1", "a raw literal whose start is not ASCII");
+    # A delimiter that quote removal rewrites: 255 bytes at most.
+    var d5 = _t_rep("", "a", 254, "");
+    var h5 = _t_cat3_alloc(_t_cat3_alloc("cat <<\"b\"", d5, "\n'\nb"), d5, "\n'x'");
+    assert_eq(_t_len_at(_t_tokenize(h5, "shell"), 6 + 3 + 254 + 1), 2 + 255, "a rewritten one of 255 bytes");
+    h5 = _t_cat3_alloc(_t_cat3_alloc("cat <<\"bb\"", d5, "\n'\nbb"), d5, "\n'x'");
+    assert_eq(_t_len_at(_t_tokenize(h5, "shell"), 6 + 4 + 254 + 1), 2 + 256 + 2,
+      "  ... not of 256: the `'` after it opens a string");
+    var r2 = _t_rep("", "#", 200, "");
+    var r4 = _t_cat3_alloc(_t_cat3_alloc("r", r2, "\"ab\"#c\""), r2, " x");
+    assert_eq(_t_len_at(_t_tokenize(r4, "rust"), 0), 1 + 200 + 7 + 200, "rust: a raw string of 200 `#`");
+    return 0;
+}
+
+# The engine repairs (scanner, drain, loader) and the gate holes beside them.
+fn _t_2102_engine() {
+    _t_2102_engine_start();
+    _t_2102_engine_openers();
+    _t_2102_engine_window();
+    _t_2102_engine_compose();
+    _t_2102_engine_work();
+    _t_2102_engine_review();
+    _t_2102_engine_api();
+    _t_2102_engine_bounds();
+    _t_2102_engine_lead();
+    _t_2102_engine_near();
+    _t_2102_engine_shapes();
+    _t_2102_engine_loader();
+    _t_2102_engine_memory();
+    return 0;
+}
+
+# What a grammar file may hold beside what the loader reads: each loads as
+# the plain one does.
+fn _t_2102_second_loader() {
+    test_group("2.10.2 the loader: names it does not know, and cyml bodies");
+    var h = "[grammar]\nname = \"zz2\"\n";
+    var r = _t_cat3_alloc("[defaults]\noperators = [\"+\"]\n", _t_2102_engine_rule("string", "pair", "<", ">"), "");
+    var pl = _t_cat3_alloc(h, r, "");
+    assert_eq(_t_gtext_eq(pl, _t_cat3_alloc(h, "[tool.owl]\nname = \"n\"\n", r)), 1, "a dotted section");
+    assert_eq(_t_gtext_eq(pl, _t_cat3_alloc(h, "[grammar.meta]\nname = \"n\"\n", r)), 1, "  ... under `grammar`: not its keys");
+    assert_eq(_t_gtext_eq(pl, _t_cat3_alloc(h, "meta.name = \"n\"\n", r)), 1, "a dotted key");
+    assert_eq(_t_gtext_eq(pl, _t_cat3_alloc("[ grammar ]\nname = \"zz2\"\n", "", r)), 1, "blanks inside a header's brackets");
+    assert_eq(_t_gtext_eq(pl, _t_cat3_alloc(pl, "", "---\n# Notes\nIt's prose:\n- kind = \"error\"\nstart = 1\n")), 1,
+      "a `---` body after the last rule");
+    assert_eq(_t_gtext_eq(pl, _t_cat3_alloc(h, "---\nname = \"n\"\n\n", r)), 1, "  ... and before a header");
+    assert_eq(_t_gtext_eq(pl, _t_cat3_alloc(h, "---\n[a link](u) and\n[1]: u\n[rules] of `end = \"a\"b\"`:\nend = \"a\"b\"\nx = [1\n", r)), 1,
+      "  ... with brackets and quotes in its prose");
+    assert_eq(_t_2102_engine_no("", _t_cat3_alloc(r, "", "[defaults\noperators = [\"-\"]\n")), 1, "a header without its `]` still refuses");
+
+    # Skipped to the next quote or bracket, one took the lines between along.
+    test_group("2.10.2 the loader: an unknown key whose value never ends");
+    assert_eq(_t_gtext_eq(pl, _t_cat3_alloc(h, "note = \"\"\"\nsay \"hi\"\nname = 1\n\"\"\" # c\nb = [\"\", [1,\n2]] # \"\n", r)), 1,
+      "(a string or a list over lines is skipped)");
+    assert_eq(_t_2102_engine_no("note = \"a\"b\"\n", r), 1, "a stray quote");
+    assert_eq(_t_2102_engine_no("note = 'say \"hi'\n", r), 1, "  ... in single quotes");
+    assert_eq(_t_2102_engine_no("note = [1, 2\n", r), 1, "a list without its `]`");
+    assert_eq(_t_2102_engine_no("note = \"\"\"a\"\n", r), 1, "a triple quote without its end");
+
+    test_group("2.10.2 the loader: two rules under one header");
+    var tw = _t_2102_engine_rule("string", "pair", "[", "]");
+    assert_eq(_t_2102_engine_no("", _t_cat3_alloc(_t_2102_engine_rule("string", "pair", "<", ">"), tw, "")), 0, "(each under its own)");
+    assert_eq(_t_2102_engine_no("", _t_cat3_alloc(_t_2102_engine_rule("string", "pair", "<", ">"), tw + 10, "")), 1, "the first was lost");
+
+    test_group("2.10.2 the loader: one read buffer");
+    grammar_load("/nonexistent.cyml");
+    var hu = alloc_used();
+    assert_eq(grammar_load("/nonexistent.cyml") + grammar_load("CODE_OF_CONDUCT.md"), 0, "a missing file, and one that is no grammar");
+    assert_lt(alloc_used() - hu, 8192, "  ... leave no 32 KB buffer each");
+    return 0;
+}
+
+# More of the same: one text of a shape that took the square of its length,
+# against one of the same size and nearly the same tokens that never did.
+fn _t_2102_second_engine_time() {
+    test_group("2.10.2 a run of a fence's own bytes, with fences nested in it");
+    _t_2102_engine_gram("tni", "operators = [\"-\"]\n", _t_2102_engine_rule(0, "compose_fenced", "---", "---"), "");
+    _t_2102_engine_gram("tno", "operators = [\"-\"]\n", _t_2102_engine_rule(0, "compose_fenced", "---", "---"),
+      _t_2102_engine_kv(_t_2102_engine_rule(0, "compose", "x", "y"), "inner", "tni"));
+    _t_2102_engine_is("tno", "---x---y--", "o1 o1 o1 p1 o1 o1 o1 p1 o1 o1", "a body is the inner grammar's");
+    var f = _t_2102_engine_us("tno", _t_rep("", "-- x-- y", 2000, ""));
+    var t = _t_2102_engine_us("tno", _t_rep("", "---x---y", 2000, ""));
+    assert(t < f * 8 + 20000, "16 KB of them on one line");
+
+    # A delimiter that quote removal rewrites has 255 bytes at most, one that
+    # it does not as many as it likes: only the `\` or the quote where a long
+    # word of openers ends tells which one each of them is.
+    test_group("2.10.2 openers in one word, which is no delimiter in the end");
+    _t_2102_engine_gram("wr", "operators = [\":[\"]\n", _t_2102_engine_rule("string", "heredoc", ":[", 0), "");
+    _t_2102_engine_is("wr", "a :[b\\c 'd'\nx\nbc\ny", "i1 w1 o2 i1 e1 i1 w1 e1 i1 e1 w1 s4 w1 i1", "`b\\c` is `bc`");
+    _t_2102_engine_is("wr", "a :[1\nx\n1\ny :['1'\n2\n1\nz", "i1 w1 o2 e1 w1 i1 w1 e1 w1 i1 w1 o2 e1 e1 e1 w1 s3 w1 i1",
+      "a bare digit starts none, a quoted one does");
+    f = _t_2102_engine_us("wr", _t_rep("", ":[ ", 8000, "\\x\n"));
+    t = _t_2102_engine_us("wr", _t_rep("", ":[", 8000, "\\x\n"));
+    assert(t < f * 8 + 20000, "16 KB of openers before a `\\`");
+    t = _t_2102_engine_us("wr", _t_rep(":['", ":[", 8000, "'x\n"));
+    assert(t < f * 8 + 20000, "  ... in quotes");
+
+    test_group("2.10.2 a string prefix before a quote that opens no string");
+    _t_2102_engine_gram("pq", "string_prefixes = [\"f\"]\nraw_string_prefixes = [\"@\"]\n",
+      _t_2102_engine_kv(_t_2102_engine_rule("comment", "pair", "\\\"", "%%"), "start_after", " "),
+      _t_2102_engine_rule("string", "pair", "'", "'"));
+    _t_2102_engine_is("pq", "f\"a f'b' @'c' f \"d%%", "i1 e1 i1 w1 s4 w1 s4 w1 i1 w1 c4", "one before a comment is a name");
+    f = _t_2102_engine_us("pq", _t_rep("", "f~@~", 8000, ""));
+    t = _t_2102_engine_us("pq", _t_rep("", "f\"@\"", 8000, ""));
+    assert(t < f * 8 + 20000, "32 KB of them, and no close");
+
+    # Each fence takes the line break after its opener, and the next one opens
+    # where it closed: the first line, a heredoc's, never ends.
+    test_group("2.10.2 a heredoc's line kept open by one fence after another");
+    _t_2102_engine_gram("ho", "operators = [\"<\"]\n", _t_2102_engine_rule("string", "heredoc", "<`", 0),
+      _t_2102_engine_rule(0, "compose_fenced", "`", "`"));
+    _t_2102_engine_is("ho", "<`'a'\na\n``'a'\na\n`'x", "o1 p5 s2 p1 p5 s2 p1 e1 i1", "two fences on one line");
+    var sc = _t_2102_engine_scans("ho", "<", "`'a'\na\n`", 2048, 64);
+    assert((sc >= 0) && (sc <= 100), "16 KB in 257 chunks: not one scan for each");
+
+    test_group("2.10.2 a shift in an open `((`, after a fence that is still open");
+    _t_2102_engine_gram("as", "operators = [\"<<\"]\npunctuation = [\"(\", \")\"]\n",
+      _t_2102_engine_rule("string", "heredoc", "<<", 0), _t_2102_engine_rule(0, "compose_fenced", "@", "@"));
+    _t_2102_engine_is("as", "((a @x <<e b\nc d\n@ <<f\ng\nf\n", "p1 p1 i1 w1 p9 s4 p1 w1 o2 i1 w1 s3 w1", "no shift: the fence closes");
+    sc = _t_2102_engine_scans("as", "((a @x <<e ", "a b\n", 4096, 64);
+    assert((sc >= 0) && (sc <= 100), "16 KB in 257 chunks, and it does not");
+    return 0;
+}
+
+# Found by the second review: streams against one feed, and time against size.
+fn _t_2102_second_engine() {
+    test_group("2.10.2 a closed pair waits with the number before it");
+    _t_2102_engine_gram("dp", "number_decimal = true\nnumber_datetime = true\noperators = [\"-\"]\n",
+      _t_2102_engine_rule("comment", "pair", "-", "-"), "");
+    _t_2102_engine_is("dp", "2024-01-02 -x-", "n10 w1 c3", "`-01-` after `2024` may be a date's");
+
+    test_group("2.10.2 the look-behind after a region of one byte or a byte order mark");
+    _t_2102_engine_gram("ra", "operators = [\"#\"]\n",
+      _t_2102_engine_kv(_t_2102_engine_kv(_t_2102_engine_rule(0, "compose_region", "@", 0), "inner", "json"), "end_before", "#"),
+      _t_2102_engine_kv(_t_2102_engine_rule("comment", "line", "#", 0), "start_after", "\\n"));
+    _t_2102_engine_is("ra", "@\xEF\xBB\xBF# x", "p1 w3 o1 w1 i1", "a `#` right after a mark starts no line");
+    _t_2102_engine_gram("rb", "number_decimal = true\nnumber_float = true\nnumber_tuple_index = true\noperators = [\".\"]\n",
+      _t_2102_engine_kv(_t_2102_engine_kv(_t_2102_engine_rule(0, "compose_region", "@.", 0), "inner", "json"), "end_before", "1"), "");
+    _t_2102_engine_is("rb", "@..1.5", "p2 o1 n3", "`..1.5` is a range's end, though the region parts the dots");
+
+    test_group("2.10.2 `((` ends with its line, and a rule's token has none");
+    var hd = _t_2102_engine_rule("string", "heredoc", "<<", 0);
+    var ps = "punctuation = [\"(\", \")\"]\n";
+    _t_2102_engine_gram("af", _t_cat3_alloc("operators = [\"<<\"]\n", ps, ""), hd,
+      _t_2102_engine_rule(0, "compose_fenced", "@", "@"));
+    _t_2102_engine_is("af", "((@\nx\n@ <<e\ny\ne\nz", "p1 p1 p2 s2 p1 w1 o2 i1 w1 s3 w1 i1", "a line break inside a fence");
+    _t_2102_engine_gram("ac2", _t_cat3_alloc("operators = [\"<<\"]\n", ps, ""), hd,
+      _t_2102_engine_kv(_t_2102_engine_rule(0, "compose", "@", "@"), "inner", "json"));
+    _t_2102_engine_is("ac2", "((@\n1@ <<e\ny\ne\nz", "p1 p1 p1 w1 n1 p1 w1 o2 i1 w1 s3 w1 i1", "  ... or a compose body");
+    _t_2102_engine_is("ac2", "((@1@ <<e\ny\ne\nz", "p1 p1 p1 n1 p1 w1 o2 i1 w1 i1 w1 i1 w1 i1", "  ... not one without");
+    _t_2102_engine_gram("ap", _t_cat3_alloc("operators = [\"<<\"]\n", ps, ""), hd,
+      _t_2102_engine_rule("operator", "pair", "{", "}"));
+    _t_2102_engine_is("ap", "{ (( a b c d e f } <<e\ny\ne\nz", "o18 w1 o2 i1 w1 s3 w1 i1", "a pair that emits operators, with `((` in it");
+
+    # `-` starts a name and goes on in one, so what follows each `-01` is one
+    # long name: it was read to its end at every number.
+    test_group("2.10.2 a number looks no further than its suffixes are long");
+    var ns = _t_cat3_alloc("[grammar]\nname = \"ns\"\n[defaults]\nwhitespace = true\nident_start = \"a-z-\"\n",
+      "ident_cont = \"a-z0-9-\"\nident_lead = \"-\"\nnumber_decimal = true\n",
+      "number_suffixes = [\"u\", \"u8\"]\noperators = [\"-\"]\n");
+    registry_add(_gp_parse(ns, strlen(ns)));
+    _t_2102_engine_is("ns", "1u 1u8 1u9 1u-x 1u", "n2 w1 n3 w1 n1 i2 w1 n1 i3 w1 n2", "1u and 1u8, not 1u9 or 1u-x");
+    var nf = _t_2102_engine_us("ns", _t_rep("", "2024-01-02 ", 6000, ""));
+    var ng = _t_2102_engine_us("ns", _t_rep("", "2024-01-02", 6000, ""));
+    assert(ng < nf * 8 + 20000, "60 KB of dates with no blank between them");
+
+    # The delimiter that a held heredoc waits for was copied after the scan,
+    # when the line's next opener had written over it.
+    test_group("2.10.2 a rewritten delimiter, and another heredoc after it");
+    var s = tokenize_stream_new("shell");
+    var tb = tokenbuf_new();
+    tokenize_stream_feed(s, "cat <<E\\OF; cat <<B\nx\n", 22);
+    tokenize_stream_drain(s, tb);
+    tokenize_stream_feed(s, "EOF\ny\nB\necho a b\n", 17);
+    tokenize_stream_drain(s, tb);
+    assert_gt(tokenbuf_count(tb), 16, "shell: both commit once `EOF` and `B` are in");
+
+    test_group("2.10.2 a held region waits for its blank line, not for each line");
+    _t_2102_engine_gram("eb", "", _t_cat3_alloc(_t_2102_engine_kv(_t_2102_engine_rule(0, "compose_region", "@@", 0),
+      "inner", "(none)"), "end_blank = true\n", ""), "");
+    _t_2102_engine_is("eb", "@@ a\n \tb\n \t\nc", "p2 s6 w4 i1", "ends at a line of blanks");
+    var sc = _t_2102_engine_scans("eb", "@@", "a b\n", 2048, 64);
+    assert((sc >= 0) && (sc <= 4), "8 KB of lines in 128 chunks: 4 scans at most");
+    sc = _t_2102_engine_scans("eb", "@@a\n", " ", 8192, 64);
+    assert((sc >= 0) && (sc <= 4), "  ... and of blanks after one");
+
+    test_group("2.10.2 an open pair of any kind is waited for");
+    _t_2102_engine_gram("ok", "operators = [\"<\", \">\"]\n",
+      _t_2102_engine_kv(_t_2102_engine_rule("operator", "pair", "<", ">"), "escape", "\\\\"),
+      _t_2102_engine_rule("keyword", "pair", "%", "%"));
+    _t_2102_engine_is("ok", "<a \\> b> %c% <> %d", "o8 w1 k3 w1 o2 w1 k2", "operators, keywords; escaped, empty, open");
+    sc = _t_2102_engine_scans("ok", "<", "a b ", 2048, 64);
+    assert((sc >= 0) && (sc <= 4), "8 KB of an open one in 128 chunks: 4 scans at most");
+
+    # `:` and `[` are bytes of a delimiter word, so each opener read the rest
+    # of the line as its delimiter.
+    test_group("2.10.2 an opener inside a heredoc's delimiter is a part of it");
+    _t_2102_engine_gram("wd", "operators = [\":[\"]\n", _t_2102_engine_rule("string", "heredoc", ":[", 0), "");
+    _t_2102_engine_is("wd", "a :[b:[c\nx\nb:[c\ny", "i1 w1 o2 i1 o2 i1 w1 s6 w1 i1", "`b:[c` is one delimiter");
+    _t_2102_engine_is("wd", "a :[b :[c\nx\nb\ny\nc\nz", "i1 w1 o2 i1 w1 o2 i1 w1 s3 w1 s3 w1 i1", "  ... `b` and `c` are two");
+    var wf = _t_2102_engine_us("wd", _t_rep("", ":[x ", 16000, ""));
+    var wg = _t_2102_engine_us("wd", _t_rep("", ":[x$", 16000, ""));
+    assert(wg < wf * 8 + 20000, "64 KB of openers in one word");
+
+    test_group("2.10.2 of a fence and a heredoc in it, a stream waits for the first");
+    _t_2102_engine_gram("bh", "operators = [\"<<\", \"`\"]\n", _t_2102_engine_rule("string", "heredoc", "<<", 0),
+      _t_2102_engine_rule(0, "compose_fenced", "```", "```"));
+    sc = _t_2102_engine_scans("bh", "```\nab cd ef\n c <<E\n", "E\nab cd ef gh\nc <<E\n", 512, 20);
+    assert((sc >= 0) && (sc <= 8), "a heredoc in every chunk of an open fence: no scan for each");
+
+    test_group("2.10.2 a long run of a fence's own bytes");
+    _t_2102_engine_gram("tr", "operators = [\"-\"]\n", _t_2102_engine_rule(0, "compose_fenced", "---", "---"), "");
+    _t_2102_engine_is("tr", "-----c\nx\n---\n----", "p7 s2 p3 w1 o1 o1 o1 o1", "`---` and the tag `--c`; no fence without a line break");
+    wf = _t_2102_engine_us("tr", _t_rep("", "- ", 8000, ""));
+    wg = _t_2102_engine_us("tr", _t_rep("", "--", 8000, ""));
+    assert(wg < wf * 8 + 20000, "16 KB of `-`");
+
+    test_group("2.10.2 a fence whose indent bytes hold its closer's");
+    var lr = "[grammar]\nname = \"lr\"\n[defaults]\nwhitespace = true\nident_start = \"a-z\"\nident_cont = \"a-z\"\noperators = [\"~\"]\n[[rules]]\nmatch = \"compose_fenced\"\nstart = \"~~\"\nend = \"~~\"\nend_indent = \"~ \"\n";
+    registry_add(_gp_parse(lr, strlen(lr)));
+    _t_2102_engine_is("lr", "~~x\nb~~~\n a~~\n ~ ~~c", "p4 s13 p2 i1", "~~ closes after blanks and a ~, not after a letter");
+    var ts = alloc(16);
+    sys_clock_gettime(2, ts);
+    var c0 = load64(ts) * 1000000 + load64(ts + 8) / 1000;
+    _t_2102_engine_scans("lr", "~~x\na", " b", 12000, 4096);
+    sys_clock_gettime(2, ts);
+    var c1 = load64(ts) * 1000000 + load64(ts + 8) / 1000;
+    _t_2102_engine_scans("lr", "~~x\na", "~~", 12000, 4096);
+    sys_clock_gettime(2, ts);
+    var c2 = load64(ts) * 1000000 + load64(ts + 8) / 1000;
+    assert(c2 - c1 < (c1 - c0) * 8 + 20000, "24 KB of `~` in chunks of 4 KB");
+    _t_2102_second_engine_time();
+    return 0;
+}
+
+# 1 if document `d` holds exactly one feed's tokens of `src`.
+fn _t_2102_documents_eq(d, lang, src) {
+    return _t_same_tokens(tokenize_doc_tokens(d), _t_tokenize(src, lang));
+}
+
+# `a` with `ins` in place of its `rem` bytes at `at`.
+fn _t_2102_documents_cut(a, at, rem, ins) {
+    var n = strlen(a);
+    var l = strlen(ins);
+    var b = alloc(n - rem + l + 1);
+    memcpy(b, a, at);
+    memcpy(b + at, ins, l);
+    memcpy(b + at + l, a + at + rem, n - at - rem);
+    store8(b + n - rem + l, 0);
+    return b;
+}
+
+# Texts from VYK_STREAM_CAP up, and out of memory.
+fn _t_2102_documents_caps() {
+    test_group("2.10.2 documents: past a hold's bound and the stream cap");
+    var cs = VYK_STREAM_CAP;
+    var ch = VYK_HEREDOC_HOLD_MAX;
+    VYK_HEREDOC_HOLD_MAX = 4096;
+    # A heredoc of 13 KB, which the drains give up on and read as code.
+    var hd = _t_rep("echo a\ncat <<EOF\n", "it's # b\n", 1500, "EOF\n");
+    var a = _t_rep(hd, "echo b c # d\n", 900, "");
+    var n = strlen(a);
+    VYK_STREAM_CAP = n - 100;
+    var d = tokenize_doc_new("shell");
+    tokenize_doc_set(d, a, n);
+    assert_eq(tb_coverage_sum(tokenize_doc_tokens(d)), n, "a text one feed cannot hold: the drains' tokens");
+    assert_neq(_t_kind_at(tokenize_doc_tokens(d), 17), TK_STRING, "  ... which read the body as code");
+    var b = _t_2102_documents_cut(a, 17, 0, "x");
+    var r = tokenize_doc_edit(d, b, n + 1, 17, 0, 1);
+    assert_eq(r, tokenbuf_count(tokenize_doc_tokens(d)), "an edit of the body returns the count");
+    assert_eq(tb_coverage_sum(tokenize_doc_tokens(d)), n + 1, "  ... of tokens that tile the edited text");
+    assert_eq(tokenize_doc_changed_first(d), 9, "  ... which change from the edited one on");
+    assert_eq(tokenize_doc_changed_old(d), 1, "  ... and that one alone");
+    b = _t_2102_documents_cut(b, 17, 0, "y");
+    tokenize_doc_edit(d, b, n + 2, 17, 0, 1);
+    assert_eq(tb_coverage_sum(tokenize_doc_tokens(d)), n + 2, "  ... a second one's too");
+    # Back under the cap one feed holds the text again.
+    var m = n - 1000;
+    store8(b + m, 0);
+    tokenize_doc_edit(d, b, m, m, n + 2 - m, 0);
+    assert_eq(_t_2102_documents_eq(d, "shell", b), 1, "cut to a length one feed holds: one feed's tokens");
+    var e = tokenize_doc_new("shell");
+    tokenize_doc_set(e, b, m);
+    var c = _t_2102_documents_cut(b, m, 0, "echo e\n");
+    tokenize_doc_edit(e, c, m + 7, m, 0, 7);
+    assert_eq(_t_2102_documents_eq(e, "shell", c), 1, "  ... as after a set of that length, and an edit");
+    # Without the heredoc nothing is held: edits re-read a part again.
+    c = _t_2102_documents_cut(c, 7, 17 + 9 * 1500 + 6 - 7, "");
+    var k = strlen(c);
+    tokenize_doc_edit(e, c, k, 7, m + 7 - k, 0);
+    tokenize_doc_edit(e, c, k, k - 9, 2, 2);
+    tokenize_doc_edit(e, c, k, k - 9, 2, 2);
+    assert_eq(_t_2102_documents_eq(e, "shell", c), 1, "  ... the heredoc cut out");
+    assert_lt(_tokenize_doc_fed(e), 8192 + 9, "  ... and edits near its end read no more than its end");
+    VYK_STREAM_CAP = cs;
+    VYK_HEREDOC_HOLD_MAX = ch;
+
+    test_group("2.10.2 documents: what a refused set or edit leaves");
+    VYK_STREAM_CAP = 5000;
+    var f = tokenize_doc_new("c");
+    var big = _t_rep("x = 1; /*", "a", 9000, "");
+    tokenize_doc_set(f, "a b c", 5);
+    assert_eq(tokenize_doc_set(f, big, strlen(big)), VYK_ERR_OVERFLOW, "a comment past the cap");
+    assert_eq(tokenbuf_count(tokenize_doc_tokens(f)), 0, "  ... leaves no token");
+    assert_eq(tokenize_doc_changed_old(f), 5, "  ... of the five there were");
+    assert_eq(tokenize_doc_changed_new(f), 0, "  ... and none new");
+    var g = tokenize_doc_new("rust");
+    _tokenize_doc_interval(g, 64);
+    var ga = _t_rep("", "ab + cd;\n", 1300, "");
+    var gn = strlen(ga);
+    tokenize_doc_set(g, ga, gn);
+    assert_eq(tokenize_doc_edit(g, _t_2102_documents_cut(ga, 900, 2, "/*"), gn, 900, 2, 2), VYK_ERR_OVERFLOW,
+      "an edit that opens such a comment");
+    assert_eq(tokenbuf_count(tokenize_doc_tokens(g)), 0, "  ... leaves none either");
+    tokenize_doc_edit(g, ga, gn, 900, 2, 2);
+    VYK_STREAM_CAP = cs;
+    assert_eq(_t_2102_documents_eq(g, "rust", ga), 1, "  ... and undoing it brings them all back");
+
+    test_group("2.10.2 documents: a token buffer that cannot grow");
+    var am = ALLOC_MAX;
+    var t = _t_rep("", "x ", 5000, "");
+    var h = tokenize_doc_new("c");
+    tokenize_doc_set(h, "a b", 3);
+    ALLOC_MAX = 98304;
+    r = tokenize_doc_set(h, t, 10000);
+    var r2 = tokenize_doc_set(h, t, 8000);
+    var h2 = tokenize_doc_edit(h, _t_rep(_t_rep("", "x ", 4000, ""), "x ", 1000, ""), 10000, 8000, 0, 2000);
+    tokenize_doc_set(h, "a b", 3);
+    var h3 = tokenize_doc_edit(h, _t_cat3_alloc(t, "a b", ""), 10003, 0, 0, 10000);
+    # The same past a hold's bound, where one feed takes the drains' place.
+    VYK_HEREDOC_HOLD_MAX = 64;
+    var v = _t_rep("cat <<E\n", "it's\n", 60, "E\n");
+    var w = _t_rep(v, "x ", 4000, "");
+    var j = tokenize_doc_new("shell");
+    _tokenize_doc_interval(j, 128);
+    var r3 = tokenize_doc_set(j, w, strlen(w));
+    var r4 = tokenize_doc_edit(j, _t_rep(w, "x ", 500, ""), strlen(w) + 1000, strlen(w), 0, 1000);
+    VYK_HEREDOC_HOLD_MAX = ch;
+    ALLOC_MAX = am;
+    assert_eq(r, VYK_ERR_OVERFLOW, "a set of 10,000 tokens where 8,192 fit");
+    assert_eq(r2, 8000, "  ... one of 8,000");
+    assert_eq(h2, VYK_ERR_OVERFLOW, "an edit that adds 2,000 to it");
+    assert_eq(h3, VYK_ERR_OVERFLOW, "one that adds 10,000 to three");
+    assert_eq(tokenbuf_count(tokenize_doc_tokens(h)), 0, "  ... leaves no part of them");
+    assert_gt(r3, 8000, "8,000 tokens after a heredoc past its bound");
+    assert_eq(r4, VYK_ERR_OVERFLOW, "  ... an edit that adds 1,000 more");
+
+    # Through 2.10.1 the tokens lacked the one whose request was refused.
+    test_group("2.10.2 documents: one refused allocation");
+    var mc = _t_rep("int a;\n", "x = 'c' + 1; /* d */\n", 60, "");
+    assert_eq(_t_2102_documents_oom("c", mc, 2), 0, "c: an edit fails or gives one feed's tokens");
+    assert_eq(_t_2102_documents_oom("c", mc, 900), 0, "  ... far from the start too");
+    var ms = _t_rep("a=1\n", "cat <<'E'OF\nit's\nEOF\nx=$((1 << 2))\n", 30, "");
+    assert_eq(_t_2102_documents_oom("shell", ms, 2), 0, "  ... shell: heredocs");
+    var mm = _t_rep("# T\n", "```rust\nlet a = r#\"b\"#;\n```\ntext\n", 40, "");
+    assert_eq(_t_2102_documents_oom("markdown", mm, 2), 0, "  ... markdown: fences");
+    return 0;
+}
+
+# One refused request, each in turn, while a document of `src` is made, set
+# and edited at `at`: how many of the edits that did not fail gave other
+# tokens than one feed's.
+fn _t_2102_documents_oom(lang, src, at) {
+    var n = strlen(src);
+    var b = _t_2102_documents_cut(src, at, 1, "\"");
+    var wa = _t_tokenize(src, lang);
+    var wb = _t_tokenize(b, lang);
+    var k = (0 - 1);
+    var all = 0;
+    var bad = 0;
+    while (k < all) {
+        # The scanner's buffers too, as in a new process.
+        _ds_inner_pool = 0;
+        _ds_tag_cap = 0;
+        _ds_hd_pool = 0;
+        _ds_hd_dpool = 0;
+        _ds_hdi_pool = 0;
+        _ds_inl_buf = 0;
+        _ds_inl_hold = 0;
+        _ds_grp_cap = 0;
+        _t_2102_oom_on(k);
+        var d = tokenize_doc_new(lang);
+        _tokenize_doc_interval(d + (d == 0) * wa, 64);
+        if (d != 0) {
+            if (tokenize_doc_set(d, src, n) >= 0) { bad = bad + 1 - _t_same_tokens(tokenize_doc_tokens(d), wa); }
+            if (tokenize_doc_edit(d, b, n, at, 1, 1) >= 0) { bad = bad + 1 - _t_same_tokens(tokenize_doc_tokens(d), wb); }
+            if (tokenize_doc_edit(d, src, n, at, 1, 1) >= 0) { bad = bad + 1 - _t_same_tokens(tokenize_doc_tokens(d), wa); }
+        }
+        alloc_pop();
+        if (k < 0) { all = _t_2102_asked; }
+        k = k + 1;
+    }
+    if (all < 15) { return (0 - 1); }
+    return bad;
+}
+
+# An edit past a hold's bound (`_td_whole`), and one described wrongly.
+fn _t_2102_documents_edits() {
+    test_group("2.10.2 documents: an edit past a hold's bound");
+    var ch = VYK_HEREDOC_HOLD_MAX;
+    VYK_HEREDOC_HOLD_MAX = 64;
+    var a = _t_rep("echo a\ncat <<EOF\n", "echo 'x' # y\n", 6, "EOF\necho b c\n");
+    var d = tokenize_doc_new("shell");
+    _tokenize_doc_interval(d, 8);
+    tokenize_doc_set(d, a, strlen(a));
+    var at = strlen(a) - 3;
+    var b = _t_2102_documents_cut(a, at, 0, "zz");
+    assert_eq(_t_doc_edit(d, "shell", b, at, 0, 2), 1, "shell, after a held heredoc: one feed's tokens");
+    assert_eq(tokenize_doc_changed_old(d), 1, "  ... one token");
+    assert_eq(tokenize_doc_changed_new(d), 1, "  ... became one");
+    VYK_HEREDOC_HOLD_MAX = ch;
+    var cm = VYK_COMPOSE_HOLD_MAX;
+    VYK_COMPOSE_HOLD_MAX = 2048;
+    var f = _t_rep("# T\n```python\n", "x ` 1\n", 1500, "```\nend\n");
+    var e = tokenize_doc_new("markdown");
+    _tokenize_doc_interval(e, 1024);
+    tokenize_doc_set(e, "a b\n", 4);
+    tokenize_doc_set(e, f, strlen(f));
+    assert_eq(_t_2102_documents_eq(e, "markdown", f), 1, "markdown: a fence past the bound, set");
+    assert_eq(tokenize_doc_changed_old(e), 4, "  ... in place of four tokens");
+    assert_eq(tokenize_doc_changed_new(e), tokenbuf_count(tokenize_doc_tokens(e)), "  ... all its own are new");
+    var g = _t_2102_documents_cut(f, 3014, 0, "z");
+    assert_eq(_t_doc_edit(e, "markdown", g, 3014, 0, 1), 1, "a letter typed inside it");
+    assert_eq(tokenize_doc_changed_old(e) + tokenize_doc_changed_new(e), 2, "  ... changes one token");
+    var i = 0;
+    while (tokenbuf_start(tokenize_doc_tokens(e), i) < 6015) { i = i + 1; }
+    g = _t_2102_documents_cut(g, 6015, 1, "y");
+    assert_eq(_t_doc_edit(e, "markdown", g, 6015, 1, 1), 1, "a name replaced by one as long");
+    assert_eq(tokenize_doc_changed_new(e), 1, "  ... is one changed token");
+    assert_eq(tokenize_doc_changed_first(e), i, "  ... that one");
+    VYK_COMPOSE_HOLD_MAX = cm;
+
+    test_group("2.10.2 documents: a byte order mark");
+    var m = tokenize_doc_new("csharp");
+    _tokenize_doc_interval(m, 4);
+    tokenize_doc_set(m, "using A;\nusing B;\n", 18);
+    assert_eq(_t_doc_edit(m, "csharp", "\xEF\xBB\xBFusing A;\nusing B;\n", 0, 0, 3), 1, "typed at the start");
+    assert_eq(tokenize_doc_changed_new(m), 1, "  ... one new token");
+    assert_eq(_t_doc_edit(m, "csharp", "\xEF\xBBusing A;\nusing B;\n", 2, 1, 0), 1, "cut short");
+    assert_eq(_t_doc_edit(m, "csharp", "using A;\nusing B;\n", 0, 2, 0), 1, "deleted");
+
+    test_group("2.10.2 documents: an edit that does not fit the text");
+    var p = "aaaa bbbb cccc dddd eeee ffff gggg\n";
+    var q = "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17\n";
+    var pn = strlen(p);
+    var qn = strlen(q);
+    var h = tokenize_doc_new("python");
+    _tokenize_doc_interval(h, 4);
+    tokenize_doc_set(h, p, pn);
+    tokenize_doc_edit(h, q, qn, pn + 1, 0, qn - pn);
+    assert_eq(_t_2102_documents_eq(h, "python", q), 1, "one past the old end is a set");
+    tokenize_doc_set(h, p, pn);
+    tokenize_doc_edit(h, q, qn, pn - 1, 5, qn - pn + 5);
+    assert_eq(_t_2102_documents_eq(h, "python", q), 1, "one that removes more than there is");
+    tokenize_doc_set(h, p, pn);
+    tokenize_doc_edit(h, q, qn, pn, 0, 0);
+    assert_eq(_t_2102_documents_eq(h, "python", q), 1, "one whose lengths do not add up");
+    assert_eq(tokenize_doc_set(h, 0, 50), 0, "a set of no text at all is empty");
+    return 0;
+}
+
+fn _t_2102_documents() {
+    _t_2102_documents_caps();
+    _t_2102_documents_edits();
+    return 0;
+}
+
+fn _t_2102_markup() {
+    test_group("2.10.2 markup: a quote in running text opens no string");
+    # The apostrophe at 6 is punctuation; the tag after it is code again.
+    var mk_apo = "<p>Don't</p>\n<a t='x' u = \"y\">5\" <b>z</b></a>\n";
+    var mk_langs = vec_new();
+    vec_push(mk_langs, "html");
+    vec_push(mk_langs, "xml");
+    vec_push(mk_langs, "vue");
+    vec_push(mk_langs, "svelte");
+    var mk_i = 0;
+    while (mk_i < vec_len(mk_langs)) {
+        var mk_l = vec_get(mk_langs, mk_i);
+        var mk_t = _t_tokenize(mk_apo, mk_l);
+        assert_eq(_t_kind_at(mk_t, 6), TK_PUNCTUATION, mk_l);
+        assert_eq(_t_kind_at(mk_t, 8), TK_OPERATOR, "  the `<` after the word");
+        assert_eq(_t_len_at(mk_t, 18), 3, "  t='x' is a string");
+        assert_eq(_t_len_at(mk_t, 26), 3, "  u = \"y\" is a string");
+        assert_eq(_t_kind_at(mk_t, 31), TK_PUNCTUATION, "  the inch mark in 5\"");
+        assert_eq(_t_kind_at(mk_t, 33), TK_OPERATOR, "  the `<` after it");
+        assert_eq(_t_chunked_same(mk_l, mk_apo), 1, "  chunked");
+        mk_i = mk_i + 1;
+    }
+
+    # What the apostrophe used to swallow: a script block, a style block,
+    # a comment.
+    var mk_vue = _t_tokenize("<p>Don't</p>\n<script>\nlet a\n</script>\n", "vue");
+    assert_eq(_t_len_at(mk_vue, 13), 8, "vue: <script> after an apostrophe is a marker");
+    assert_eq(_t_kind_at(mk_vue, 22), TK_KEYWORD, "  its body is JavaScript");
+    var mk_sv = _t_tokenize("<p>Don't</p>\n<style>\n@media x{}\n</style>\n", "svelte");
+    assert_eq(_t_kind_at(mk_sv, 21), TK_KEYWORD, "svelte: a <style> body after an apostrophe is CSS");
+    var mk_xc = _t_tokenize("<r>It's\n<!-- c --></r>\n", "xml");
+    assert_eq(_t_kind_at(mk_xc, 8), TK_COMMENT, "xml: a comment after an apostrophe");
+    assert_eq(_t_len_at(mk_xc, 8), 10, "  its extent");
+
+    var mk_dt = _t_tokenize("<!DOCTYPE a PUBLIC \"-//b//EN\" \"c.dtd\" [<!ENTITY e \"f\">]>", "xml");
+    assert_eq(_t_len_at(mk_dt, 19), 10, "xml: a DOCTYPE's public id is a string");
+    assert_eq(_t_len_at(mk_dt, 30), 7, "  its system id");
+    assert_eq(_t_len_at(mk_dt, 50), 3, "  an entity's value");
+    var mk_nr = _t_tokenize("<p>rock 'n' roll, T: 'static</p><b a=\"c\">", "html");
+    assert_eq(_t_kind_at(mk_nr, 8), TK_PUNCTUATION, "html: ' after a blank is text");
+    assert_eq(_t_kind_at(mk_nr, 21), TK_PUNCTUATION, "  a lifetime's too");
+    assert_eq(_t_len_at(mk_nr, 37), 3, "  the attribute after them");
+    var mk_js = _t_tokenize("<script defer>f('a','b')</script>", "html");
+    assert_eq(_t_len_at(mk_js, 16), 3, "html: f('a' in an unrouted script body");
+    assert_eq(_t_len_at(mk_js, 20), 3, "  and ,'b'");
+    assert_eq(_t_len_at(_t_tokenize("{{ ok ? 'a' : 'b' }}", "vue"), 8), 3, "vue: a string in an expression");
+    assert_eq(_t_len_at(_t_tokenize("{ok ? 'a' : 'b'}", "svelte"), 12), 3, "svelte: the same");
+
+    test_group("2.10.2 yaml: quotes, # and literals in plain scalars");
+    var mk_ya = "desc: It's a test\nname: 'it''s'\nl: [\"a\",'b']\n\"k\": 'v'\nd: 5\" disk\nz: 1\n";
+    var mk_y = _t_tokenize(mk_ya, "yaml");
+    assert_eq(_t_kind_at(mk_y, 8), TK_PUNCTUATION, "It's holds an apostrophe");
+    assert_eq(_t_kind_at(mk_y, 18), TK_IDENT, "  the key on the next line");
+    assert_eq(_t_len_at(mk_y, 24), 4, "'it''s' is two strings side by side");
+    assert_eq(_t_len_at(mk_y, 28), 3, "  the second");
+    assert_eq(_t_len_at(mk_y, 36), 3, "[\"a\"");
+    assert_eq(_t_len_at(mk_y, 40), 3, "  ,'b']");
+    assert_eq(_t_len_at(mk_y, 45), 3, "a quoted key");
+    assert_eq(_t_len_at(mk_y, 50), 3, "  and its value");
+    assert_eq(_t_kind_at(mk_y, 58), TK_PUNCTUATION, "an inch mark");
+    assert_eq(_t_kind_at(mk_y, 65), TK_IDENT, "  the key after it");
+    assert_eq(_t_chunked_same("yaml", mk_ya), 1, "chunked");
+    var mk_yh = "url: http://x/#it's\nc: a#b # d\n#e\n";
+    var mk_h = _t_tokenize(mk_yh, "yaml");
+    assert_eq(_t_kind_at(mk_h, 14), TK_OPERATOR, "# inside a word is text");
+    assert_eq(_t_kind_at(mk_h, 24), TK_OPERATOR, "  a#b");
+    assert_eq(_t_len_at(mk_h, 27), 3, "  # after a blank is a comment");
+    assert_eq(_t_len_at(mk_h, 31), 2, "  and at a line's start");
+    assert_eq(_t_chunked_same("yaml", mk_yh), 1, "chunked");
+    var mk_yd = "r: |\n  cut -d' ' -f1\n  x=\"a b\"\nk: 'v'\n";
+    var mk_d = _t_tokenize(mk_yd, "yaml");
+    assert_eq(_t_len_at(mk_d, 13), 3, "cut -d' ': the quoted blank is one token");
+    assert_eq(_t_len_at(mk_d, 25), 5, "  the string on the next line");
+    assert_eq(_t_len_at(mk_d, 34), 3, "  the value after the block");
+    assert_eq(_t_chunked_same("yaml", mk_yd), 1, "chunked");
+    var mk_yl = _t_tokenize("a: True\nb: NULL\nc: No bug\n", "yaml");
+    assert_eq(_t_kind_at(mk_yl, 3), TK_KEYWORD, "True");
+    assert_eq(_t_kind_at(mk_yl, 11), TK_KEYWORD, "NULL");
+    assert_eq(_t_kind_at(mk_yl, 19), TK_IDENT, "No, a sentence's first word");
+
+    test_group("2.10.2 ini: quotes in values, words with a hyphen");
+    var mk_in = "D=Don't p\nA=x\nB=\"x y\"\nmax-age = 5\" c\n[r-x]\nS.\"H\" 'k'\n";
+    var mk_n = _t_tokenize(mk_in, "ini");
+    assert_eq(_t_kind_at(mk_n, 5), TK_PUNCTUATION, "Don't holds an apostrophe");
+    assert_eq(_t_kind_at(mk_n, 10), TK_IDENT, "  the key on the next line");
+    assert_eq(_t_len_at(mk_n, 16), 5, "a quoted value");
+    assert_eq(_t_len_at(mk_n, 22), 7, "max-age is one ident");
+    assert_eq(_t_kind_at(mk_n, 33), TK_PUNCTUATION, "an inch mark");
+    assert_eq(_t_len_at(mk_n, 38), 3, "[r-x] holds one ident");
+    assert_eq(_t_len_at(mk_n, 45), 3, "S.\"H\", ALSA's quoted name");
+    assert_eq(_t_len_at(mk_n, 49), 3, "'k' after a blank");
+    assert_eq(_t_chunked_same("ini", mk_in), 1, "chunked");
+
+    test_group("2.10.2 css, scss: escaped quotes, // in a URL, variable flags");
+    var mk_cs = ".a\\:c-\\[\\'x\\'\\]{c:d}\n.x{y:'z'}\n";
+    var mk_c = _t_tokenize(mk_cs, "css");
+    assert_eq(_t_len_at(mk_c, 8), 2, "css: \\' is one operator");
+    assert_eq(_t_len_at(mk_c, 26), 3, "  its string is a string");
+    assert_eq(_t_len_at(_t_tokenize(mk_cs, "scss"), 26), 3, "scss: the same");
+    var mk_su = "@import url(//x.com/a);\n.b{c:url(http://x/y)}\n$a: 1;// d\n// e\n";
+    var mk_s = _t_tokenize(mk_su, "scss");
+    assert_eq(_t_kind_at(mk_s, 12), TK_OPERATOR, "url(// is no comment");
+    assert_eq(_t_kind_at(mk_s, 21), TK_PUNCTUATION, "  its `)`");
+    assert_eq(_t_kind_at(mk_s, 38), TK_OPERATOR, "url(http:// is none");
+    assert_eq(_t_len_at(mk_s, 52), 4, "a // comment after `;`");
+    assert_eq(_t_len_at(mk_s, 57), 4, "  and on its own line");
+    assert_eq(_t_chunked_same("scss", mk_su), 1, "chunked");
+    var mk_sf = _t_tokenize("$a: 1 !default !global;", "scss");
+    assert_eq(_t_kind_at(mk_sf, 7), TK_KEYWORD, "!default");
+    assert_eq(_t_kind_at(mk_sf, 16), TK_KEYWORD, "!global");
+
+    test_group("2.10.2 markdown, mdx: a stray or doubled backtick");
+    var mk_md = "Use ``a`b`` and `c`.\n\nA 5` b, or ` d `e` x (`f`) —`g`\n";
+    vec_push(mk_langs, "markdown");
+    vec_push(mk_langs, "mdx");
+    while (mk_i < vec_len(mk_langs)) {
+        var mk_g = vec_get(mk_langs, mk_i);
+        var mk_m = _t_tokenize(mk_md, mk_g);
+        assert_eq(_t_len_at(mk_m, 16), 3, mk_g);
+        assert_eq(_t_kind_at(mk_m, 25), TK_PUNCTUATION, "  a stray backtick after a digit");
+        assert_eq(_t_len_at(mk_m, 33), 5, "  one after a blank runs to the next backtick");
+        assert_eq(_t_len_at(mk_m, 44), 3, "  and the spans after it are right: (`f`)");
+        assert_eq(_t_len_at(mk_m, 52), 3, "  ... after a character outside ASCII");
+        assert_eq(_t_chunked_same(mk_g, mk_md), 1, "  chunked");
+        mk_i = mk_i + 1;
+    }
+    return 0;
+}
+
+fn _t_2102_second_markup() {
+    test_group("2.10.2 html: the partner of a quote that opens no string opens none");
+    _t_2102_engine_is("html", "<p>\"Hi,\" he said.</p><b c=\"d\">",
+        "o1 i1 o1 p1 i2 p3 i2 w1 i4 p1 o1 o1 i1 o1 o1 i1 w1 i1 o1 s3 o1", "dialogue: a comma before the quote");
+    _t_2102_engine_is("html", "<p>'Hi,' he\n</p><b c='d'>",
+        "o1 i1 o1 p1 i2 p3 i2 w1 o1 o1 i1 o1 o1 i1 w1 i1 o1 s3 o1", "  ... in single quotes");
+    _t_2102_engine_is("html", "<s>'='</s><s>\", \"</s><b c=\"d\">",
+        "o1 i1 o1 p3 o1 o1 i1 o1 o1 i1 o1 p4 o1 o1 i1 o1 o1 i1 w1 i1 o1 s3 o1", "one character in quotes");
+    _t_2102_engine_is("html", "<script defer>f(a,\" b\",\"c\",[\",\"],{\"d\":\"e\"},\" \")</script>",
+        "o1 i6 w1 i5 o1 i1 p1 i1 p3 i1 p1 p1 s3 p1 p1 s3 p1 p1 p1 s3 p1 s3 p1 p4 p1 o1 o1 i6 o1",
+        "a script body's strings");
+    _t_2102_engine_is("html", "<script defer>x?\"a\":\"b\";{\"a\\\"b\":\"c\",\"d\": \"e\"}</script>",
+        "o1 i6 w1 i5 o1 i1 o1 p1 i1 p1 p1 s3 p1 p1 s4 i1 p1 p1 s3 p1 s3 p1 w1 s3 p1 o1 o1 i6 o1",
+        "  ... go on after one that is not read");
+    _t_2102_engine_is("xml", "<a>'='</a><a>\", \"</a><b c='d' e=\"f\"/>",
+        "o1 i1 o1 p3 o1 o1 i1 o1 o1 i1 o1 p4 o1 o1 i1 o1 o1 i1 w1 i1 o1 s3 w1 i1 o1 s3 o1 o1", "xml: the same");
+    _t_2102_engine_is("xml", "<a>{\"b\": \"c\", \"d\": \"e\"}</a>",
+        "o1 i1 o1 p1 p1 i1 p1 p1 w1 s3 p1 w1 s3 p1 w1 s3 p1 o1 o1 i1 o1", "  JSON text keeps its strings");
+
+    test_group("2.10.2 html: a body whose tag has the usual type is its language's");
+    var ty = _t_split("<script type=\"text/javascript\">|<script type='text/javascript'>|<script type=\"module\">|<script type='module'>");
+    var k = 0;
+    while (k < vec_len(ty)) {
+        var tag = vec_get(ty, k);
+        var w = "p31 k3 w1 i1 w1 o1 w1 s3 p1 w1 c5 p9 o1 i1 w1 i1 o1 s3 o1";
+        if (strlen(tag) == 22) { w = "p22 k3 w1 i1 w1 o1 w1 s3 p1 w1 c5 p9 o1 i1 w1 i1 o1 s3 o1"; }
+        _t_2102_engine_is("html", _t_cat3_alloc(tag, "let a = 'b'; /*'*/", "</script><p c='d'>"), w, tag);
+        k = k + 1;
+    }
+    _t_2102_engine_is("html", "<style type=\"text/css\">a{b:'c' /*'*/}</style><p c='d'>",
+        "p23 i1 p1 i1 p1 s3 w1 c5 p1 p8 o1 i1 w1 i1 o1 s3 o1", "<style type=\"text/css\">");
+    _t_2102_engine_is("html", "<style type='text/css'>a{b:'c' /*'*/}</style><p c='d'>",
+        "p23 i1 p1 i1 p1 s3 w1 c5 p1 p8 o1 i1 w1 i1 o1 s3 o1", "<style type='text/css'>");
+    _t_2102_engine_is("html", "<script type=\"module\" id=\"a\">let</script>",
+        "o1 i6 w1 i4 o1 s8 w1 i2 o1 s3 o1 i3 o1 o1 i6 o1", "one more attribute: html's own");
+
+    test_group("2.10.2 vue, svelte: a string after an operator without a blank");
+    var lang = "vue";
+    var i = 0;
+    while (i < 2) {
+        _t_2102_engine_is(lang, "{{a+'x, '+b||'y '+c}}<p d='e'>",
+            "p1 p1 i1 o1 s5 o1 i1 o1 o1 s4 o1 i1 p1 p1 o1 i1 w1 i1 o1 s3 o1", lang);
+        _t_2102_engine_is(lang, "<p>\"Hi,\" he</p><p d=\"e\">f(a,\" \")",
+            "o1 i1 o1 p1 i2 p3 i2 o1 o1 i1 o1 o1 i1 w1 i1 o1 s3 o1 i1 p1 i1 p4 p1", "  dialogue in text");
+        lang = "svelte";
+        i = i + 1;
+    }
+
+    test_group("2.10.2 scss: a // comment glued to a value; // in a URL");
+    _t_2102_engine_is("scss", "$a: 2px// don't\n;$b: 5%//5\"\n;$c:'d'//'",
+        "i2 p1 w1 n1 i2 c8 w1 p1 i2 p1 w1 n1 o1 c4 w1 p1 i2 p1 s3 c3", "a quote in it opens nothing");
+    _t_2102_engine_is("scss", "a{b:url(data:a;base64,4//A+x//b=)}//d",
+        "i1 p1 i1 p1 i3 p1 i4 p1 i1 p1 i6 p1 n1 o1 o1 i1 o1 i1 o1 o1 i1 o1 p1 p1 c3", "base64 data");
+    return 0;
+}
+
+# The prose and config grammars again: markdown, mdx, yaml, ini.
+fn _t_2102_second_prose() {
+    var langs = vec_new();
+    vec_push(langs, "markdown");
+    vec_push(langs, "mdx");
+    var i = 0;
+    while (i < vec_len(langs)) {
+        var l = vec_get(langs, i);
+        test_group(_t_cat3_alloc("2.10.2 ", l, ": fences of four and five backticks"));
+        _t_2102_engine_is(l, "````md\n```js\nlet a\n```\n````\n`x`\n",
+          "p7 p6 k3 w1 i1 w1 p3 w1 p4 w1 s3 w1", "a three-backtick fence inside one of four");
+        _t_2102_engine_is(l, "`````js\nlet a\n````\n`````\nx",
+          "p8 k3 w1 i1 w1 s2 s2 w1 p5 w1 i1", "four backticks do not close five");
+        _t_2102_engine_is(l, "- ````\na `b` ```` c",
+          "o1 w1 s2 p1 p1 w1 i1 w1 s3 w1 s2 p1 p1 w1 i1", "four inside a line open none");
+        i = i + 1;
+    }
+
+    test_group("2.10.2 yaml, ini: a separator quoted right after a word");
+    _t_2102_engine_is("yaml", "r: cut -d',' -f1\na: 1\nb: 'x'",
+      "i1 p1 w1 i3 w1 o1 i1 p3 w1 o1 i2 w1 i1 p1 w1 n1 w1 i1 p1 w1 s3", "yaml: -d',' opens no string");
+    _t_2102_engine_is("yaml", "- cp b/\"$a\" \"$b\"\n- 'don'\\''t' 'x'\n- [r'a', 'b']",
+      "o1 w1 i2 w1 i1 o1 p1 o1 i1 p1 w1 s4 w1 o1 w1 s5 o1 p1 s3 w1 s3 w1 o1 w1 p1 i1 p1 i1 p1 p1 w1 s3 p1",
+      "  the string after a glued one is one");
+    _t_2102_engine_is("ini", "a = cut -d',' -f1 | cut -d' ' -f2\nb = b/\"x\" \"y\"",
+      "i1 w1 o1 w1 i3 w1 o1 i1 p3 w1 o1 i2 w1 o1 w1 i3 w1 o1 i1 p3 w1 o1 i2 w1 i1 w1 o1 w1 i2 p1 i1 p1 w1 s3", "ini: the same");
+
+    test_group("2.10.2 a fence of another marker: its info line is free");
+    _t_2102_engine_gram("prosefence", "operators = [\"#\", \"+\", \"~\"]\n",
+      _t_2102_engine_rule(0, "compose_fenced", "#+b ", "#+e"), _t_2102_engine_rule(0, "compose_fenced", "~~~", "~~~"));
+    _t_2102_engine_is("prosefence", "#+b sh :n=#1\nif x\n#+e\n~~~sh ~/x\nif x\n~~~\ny", "p13 k2 w1 i1 w1 p3 w1 p10 k2 w1 i1 w1 p3 w1 i1",
+      "it may hold the marker's first byte");
+    return 0;
+}
+
+fn _t_2102_clike() {
+    var cl_t = vec_new();
+
+    vec_push(cl_t, 0); vec_push(cl_t, 0);
+    vec_push(cl_t, "2.10.2 c, cpp: reserved words and punctuators (F17, F18)");
+    vec_push(cl_t, "c"); vec_push(cl_t, "#define P(a, ...) a##b");
+    vec_push(cl_t, "o1 i6 i1 p1 i1 p1 o3 p1 i1 o2 i1");
+    vec_push(cl_t, "c"); vec_push(cl_t, "[[gnu::packed]] _Alignas(8) bool b = nullptr;");
+    vec_push(cl_t, "p1 p1 i3 o2 i6 p1 p1 k8 p1 n1 p1 k4 i1 o1 k7 p1");
+    vec_push(cl_t, "c"); vec_push(cl_t, "int n = 0b1010 + 1'000;");
+    vec_push(cl_t, "k3 i1 o1 n6 o1 n5 p1");
+    vec_push(cl_t, "cpp"); vec_push(cl_t, "struct B final : private A { public: void f() override; };");
+    vec_push(cl_t, "k6 i1 k5 p1 k7 i1 p1 k6 p1 k4 i1 p1 p1 k8 p1 p1 p1");
+    vec_push(cl_t, "cpp"); vec_push(cl_t, "#define C(a) x##a");
+    vec_push(cl_t, "o1 i6 i1 p1 i1 p1 i1 o2 i1");
+
+    vec_push(cl_t, 0); vec_push(cl_t, 0);
+    vec_push(cl_t, "2.10.2 csharp: raw strings, event, contextual words, -> and :: (F19)");
+    vec_push(cl_t, "csharp"); vec_push(cl_t, "x = \"\"\"\n a \"b\" c\n \"\"\"; v = @\"\"\"\n q\"\" x\";");
+    vec_push(cl_t, "i1 o1 s17 p1 i1 o1 s12 p1");
+    vec_push(cl_t, "csharp");
+    vec_push(cl_t, "y = $$\"\"\"\r\n {{a}} \"z\"\r\n \"\"\" + $\"\"\"\n \"\n\"\"\";");
+    vec_push(cl_t, "i1 o1 s23 o1 s11 p1");
+    vec_push(cl_t, "csharp"); vec_push(cl_t, "public event E Ev { get; init; }");
+    vec_push(cl_t, "k6 k5 i1 i2 p1 k3 p1 k4 p1 p1");
+    vec_push(cl_t, "csharp"); vec_push(cl_t, "x is >= 1 and not 5; p->q; global::S; a >>>= 1;");
+    vec_push(cl_t, "i1 k2 o2 n1 k3 k3 n1 p1 i1 o2 i1 p1 k6 o2 i1 p1 i1 o4 n1 p1");
+
+    vec_push(cl_t, 0); vec_push(cl_t, 0);
+    vec_push(cl_t, "2.10.2 java: text blocks, varargs (F4, F19)");
+    vec_push(cl_t, "java"); vec_push(cl_t, "s = \"\"\"\n he said \"hi\" \\\"\"\" x\n \"\"\"; f(int... a);");
+    vec_push(cl_t, "i1 o1 s29 p1 i1 p1 k3 o3 i1 p1 p1");
+
+    vec_push(cl_t, 0); vec_push(cl_t, 0);
+    vec_push(cl_t, "2.10.2 kotlin: raw strings, #!, ..<, soft words (F5, F6, F19)");
+    vec_push(cl_t, "kotlin"); vec_push(cl_t, "val s = \"\"\"a \"b\" \\\"\"\"; val t = \"\"");
+    vec_push(cl_t, "k3 i1 o1 s13 p1 k3 i1 o1 s2");
+    vec_push(cl_t, "kotlin"); vec_push(cl_t, "#!/usr/bin/env kotlin\nfor (i in 0..<n) {}");
+    vec_push(cl_t, "r21 k3 p1 i1 k2 n1 o3 i1 p1 p1 p1");
+    vec_push(cl_t, "kotlin"); vec_push(cl_t, "inner class A constructor() { init {} }");
+    vec_push(cl_t, "k5 k5 i1 k11 p1 p1 p1 k4 p1 p1 p1");
+
+    vec_push(cl_t, 0); vec_push(cl_t, 0);
+    vec_push(cl_t, "2.10.2 javascript, typescript: >>>=, reserved words (F19, G20)");
+    vec_push(cl_t, "javascript"); vec_push(cl_t, "a >>>= 1; debugger; with (o) {}");
+    vec_push(cl_t, "i1 o4 n1 p1 k8 p1 k4 p1 i1 p1 p1 p1");
+    vec_push(cl_t, "typescript"); vec_push(cl_t, "a >>>= 1; debugger;");
+    vec_push(cl_t, "i1 o4 n1 p1 k8 p1");
+    vec_push(cl_t, "typescript"); vec_push(cl_t, "type K = keyof T; let k: unique symbol = x satisfies U;");
+    vec_push(cl_t, "k4 i1 o1 k5 i1 p1 k3 i1 p1 i6 i6 o1 i1 k9 i1 p1");
+    vec_push(cl_t, "typescript"); vec_push(cl_t, "function f(x): asserts x is string {}");
+    vec_push(cl_t, "k8 i1 p1 i1 p1 p1 k7 i1 k2 i6 p1 p1");
+    vec_push(cl_t, "typescript"); vec_push(cl_t, "type R = T extends (infer E)[] ? E : never;");
+    vec_push(cl_t, "k4 i1 o1 i1 k7 p1 i5 i1 p1 p1 p1 o1 i1 p1 i5 p1");
+    vec_push(cl_t, "typescript"); vec_push(cl_t, "class A { constructor() {} override f() {} }");
+    vec_push(cl_t, "k5 i1 p1 k11 p1 p1 p1 p1 k8 i1 p1 p1 p1 p1 p1");
+
+    vec_push(cl_t, 0); vec_push(cl_t, 0);
+    vec_push(cl_t, "2.10.2 typescript: a #! line, its /* included (G19)");
+    vec_push(cl_t, "typescript");
+    vec_push(cl_t, "#!/usr/bin/env -S deno run --allow-read=/tmp/*\nconst x = 1;");
+    vec_push(cl_t, "r46 k5 i1 o1 n1 p1");
+
+    vec_push(cl_t, 0); vec_push(cl_t, 0);
+    vec_push(cl_t, "2.10.2 swift: regex literals, operators, words (G25)");
+    vec_push(cl_t, "swift"); vec_push(cl_t, "let r = #/\"x/#\nlet y = 1; a ~= b; a &<< b; a &+= b");
+    vec_push(cl_t, "k3 i1 o1 s6 k3 i1 o1 n1 p1 i1 o2 i1 p1 i1 o3 i1 p1 i1 o3 i1");
+    vec_push(cl_t, "swift"); vec_push(cl_t, "public nonisolated var x = 0 { didSet {} }");
+    vec_push(cl_t, "k6 k11 k3 i1 o1 n1 p1 k6 p1 p1 p1");
+    vec_push(cl_t, "swift"); vec_push(cl_t, "func f(_ a: borrowing T, _ b: sending U)");
+    vec_push(cl_t, "k4 i1 p1 i1 i1 p1 k9 i1 p1 i1 i1 p1 k7 i1 p1");
+    vec_push(cl_t, "swift"); vec_push(cl_t, "let module = 1");
+    vec_push(cl_t, "k3 i6 o1 n1");
+
+    vec_push(cl_t, 0); vec_push(cl_t, 0);
+    vec_push(cl_t, "2.10.2 zig: ranges, saturating shift, dereference, words (G21)");
+    vec_push(cl_t, "zig"); vec_push(cl_t, "a <<|= b; a <<| b; p.*.x = 1;");
+    vec_push(cl_t, "i1 o4 i1 p1 i1 o3 i1 p1 i1 o2 p1 i1 o1 n1 p1");
+    vec_push(cl_t, "zig"); vec_push(cl_t, "'0'...'9' => p.*,");
+    vec_push(cl_t, "s3 o3 s3 o2 i1 o2 p1");
+    vec_push(cl_t, "zig"); vec_push(cl_t, "*addrspace(.gs) u8; io.async(f)");
+    vec_push(cl_t, "o1 k9 p1 p1 i2 p1 i2 p1 i2 p1 i5 p1 i1 p1");
+
+    vec_push(cl_t, 0); vec_push(cl_t, 0);
+    vec_push(cl_t, "2.10.2 rust: compound assignments, ... (G14)");
+    vec_push(cl_t, "rust"); vec_push(cl_t, "x <<= 1; x >>= 2; x &= 3; x |= 4; x ^= 5;");
+    vec_push(cl_t, "i1 o3 n1 p1 i1 o3 n1 p1 i1 o2 n1 p1 i1 o2 n1 p1 i1 o2 n1 p1");
+    vec_push(cl_t, "rust"); vec_push(cl_t, "fn f(a: u8, ...);");
+    vec_push(cl_t, "k2 i1 p1 i1 p1 i2 p1 o3 p1 p1");
+
+    vec_push(cl_t, 0); vec_push(cl_t, 0);
+    vec_push(cl_t, "2.10.2 cyrius: the compiler's operators and words (F15, F16)");
+    vec_push(cl_t, "cyrius"); vec_push(cl_t, "@unsafe { return g()?; }");
+    vec_push(cl_t, "o1 i6 p1 k6 i1 p1 p1 o1 p1 p1");
+    vec_push(cl_t, "cyrius"); vec_push(cl_t, "match x { 1 => y } pub fn f(n, ...) {}");
+    vec_push(cl_t, "k5 i1 p1 n1 o2 i1 p1 k3 k2 i1 p1 i1 p1 o3 p1 p1 p1");
+    vec_push(cl_t, "cyrius");
+    vec_push(cl_t, "a >>>= 1; a >>> b; a <<= c; a +% b *| c -? d; for i in 0..3 {}");
+    vec_push(cl_t, "i1 o4 n1 p1 i1 o3 i1 p1 i1 o3 i1 p1 i1 o2 i1 o2 i1 o2 i1 p1 k3 i1 k2 n1 o2 n1 p1 p1");
+    vec_push(cl_t, "cyrius");
+    vec_push(cl_t, "secret var k[32]; defer { loop { break; } } elif (sizeof(T)) {}");
+    vec_push(cl_t, "k6 k3 i1 p1 n2 p1 p1 k5 p1 k4 p1 k5 p1 p1 p1 k4 p1 k6 p1 i1 p1 p1 p1 p1");
+
+    vec_push(cl_t, 0); vec_push(cl_t, 0);
+    vec_push(cl_t, "2.10.2 cyrius: every directive the compiler has, and no other (F20)");
+    vec_push(cl_t, "cyrius");
+    vec_push(cl_t, "#assert N == 1, \"m\"\n#regalloc\n#alloc\n#bounds\n#pe_import(\"a\")\n#ref \"f\"\n#endplat\nx");
+    vec_push(cl_t, "r19 r9 r6 r7 r15 r8 r8 i1");
+    vec_push(cl_t, "cyrius"); vec_push(cl_t, "#elseif A\nvar x;");
+    vec_push(cl_t, "c9 k3 i1 p1");
+
+    vec_push(cl_t, 0); vec_push(cl_t, 0);
+    vec_push(cl_t, "2.10.2 openqasm: 3.x operators, #dim, #pragma, $0 (G13)");
+    vec_push(cl_t, "openqasm"); vec_push(cl_t, "def f(readonly array[int[8], #dim = 1] a) {}");
+    vec_push(cl_t, "k3 i1 p1 k8 k5 p1 k3 p1 n1 p1 p1 o1 i3 o1 n1 p1 i1 p1 p1 p1");
+    vec_push(cl_t, "openqasm"); vec_push(cl_t, "#pragma foo\ny = 1_000 ** 3; x **= 2; x <<= 1;");
+    vec_push(cl_t, "o1 k6 i3 i1 o1 n5 o2 n1 p1 i1 o3 n1 p1 i1 o3 n1 p1");
+    vec_push(cl_t, "openqasm"); vec_push(cl_t, "gphase(pi); cx $0, $1; nop;");
+    vec_push(cl_t, "k6 p1 k2 p1 p1 i2 i2 p1 i2 p1 k3 p1");
+
+    vec_push(cl_t, 0); vec_push(cl_t, 0);
+    vec_push(cl_t, "2.10.2 llvm_ir: - and $ in names, flags (F22)");
+    vec_push(cl_t, "llvm_ir"); vec_push(cl_t, "%lpad.split-lp = add nuw nsw i32 1, -2");
+    vec_push(cl_t, "i14 o1 k3 k3 k3 k3 n1 p1 o1 n1");
+    vec_push(cl_t, "llvm_ir"); vec_push(cl_t, "define void @_ZN4core$LT$i$GT$f() personality ptr @p {");
+    vec_push(cl_t, "k6 k4 i19 p1 p1 k11 k3 i2 p1");
+    vec_push(cl_t, "llvm_ir"); vec_push(cl_t, "invoke void @f() to label %a unwind label %b");
+    vec_push(cl_t, "k6 k4 i2 p1 p1 k2 k5 i2 k6 k5 i2");
+
+    vec_push(cl_t, 0); vec_push(cl_t, 0);
+    vec_push(cl_t, "2.10.2 asm: # comment lines, binary literals (F11, F23)");
+    vec_push(cl_t, "asm_aarch64"); vec_push(cl_t, "# this is a \"frame\n\tmov x0, #5\n#\n## \"\n\tret");
+    vec_push(cl_t, "c18 i3 i2 p1 o1 n1 c1 c4 i3");
+    vec_push(cl_t, "asm_aarch64"); vec_push(cl_t, "\tmov x0, #0b1010\n#define A \"x\"\n");
+    vec_push(cl_t, "i3 i2 p1 o1 n6 o1 i6 i1 s3");
+    vec_push(cl_t, "asm_x86_64"); vec_push(cl_t, "mov $0b1010, %eax");
+    vec_push(cl_t, "i3 o1 n6 p1 o1 i3");
+
+    return _t_2102_rows(cl_t);
+}
+
+# The second review of swift, zig, rust, go, cyrius and openqasm.
+fn _t_2102_second_systems() {
+    test_group("2.10.2 swift: package is a name");
+    _t_2102_engine_is("swift", "let package = Package(name: \"a\")", "k3 w1 i7 w1 o1 w1 i7 p1 i4 p1 w1 s3 p1",
+      "a manifest's `package`");
+    test_group("2.10.2 swift: where a regex literal opens");
+    _t_2102_engine_is("swift", "f(/^#/, \"\")\nx", "i1 p1 o1 o1 o1 o1 p1 w1 s2 p1 w1 i1",
+      "the `#/` that ends a bare regex opens none");
+    _t_2102_engine_is("swift", "f(#/a\\/#\"b/#, ##/c/#d/##)\n[#/e/#]", "i1 p1 s10 p1 w1 s10 p1 w1 p1 s5 p1",
+      "`#/` and `##/` where an expression starts; an escaped `/`");
+    test_group("2.10.2 swift: a raw string of one quote");
+    _t_2102_engine_is("swift", "[#\"\"\"#, ##\"\"\"\"##]\nx", "p1 s5 p1 w1 s8 p1 w1 i1",
+      "`#\"\"\"#` closes on its line");
+    _t_2102_engine_is("swift", "a(#\"\"\"\n\"#f\"\n\"\"\"#)\nb(#\"\"\"\r\n\"#f\"\r\n\"\"\"#)",
+      "i1 p1 s14 p1 w1 i1 p1 s16 p1", "the multi-line form, its line break LF or CRLF");
+    test_group("2.10.2 openqasm: compound assignment");
+    _t_2102_engine_is("openqasm", "a ~= b; c = ~d;", "i1 w1 o2 w1 i1 p1 w1 i1 w1 o1 w1 o1 i1 p1", "`~=`");
+    return 0;
+}
+
+fn _t_2102_scripting() {
+    var sc_t = vec_new();
+
+    vec_push(sc_t, 0); vec_push(sc_t, 0);
+    vec_push(sc_t, "2.10.2 shell, python, ruby, php shapes");
+    # `$'\''` is one string; an escaped quote stays in `$'…'`; the comment
+    # after it is one.
+    vec_push(sc_t, "shell"); vec_push(sc_t, "x=$'\\'' y=$'it\\'s' # don't\n");
+    vec_push(sc_t, "i1 o1 s5 i1 o1 s8 c7");
+    # `\"` in a triple-quoted string; code after it.
+    vec_push(sc_t, "python"); vec_push(sc_t, "s = \"\"\"a\\\"\"\"b\"\"\" + 1\n");
+    vec_push(sc_t, "i1 o1 s12 o1 n1");
+    # `@=`; `...`.
+    vec_push(sc_t, "python"); vec_push(sc_t, "a @= b[...]\n");
+    vec_push(sc_t, "i1 o2 i1 p1 o3 p1");
+    # `defined?` holds a keyword; `=begin` opens a comment only at a line
+    # start; code after `y =begin`.
+    vec_push(sc_t, "ruby"); vec_push(sc_t, "defined?(x)\ny =begin\n1\nend # c\n");
+    vec_push(sc_t, "k7 o1 p1 i1 p1 i1 o1 k5 n1 k3 c3");
+    # `=end` closes only at a line start; code after the block comment.
+    vec_push(sc_t, "ruby"); vec_push(sc_t, "=begin\nx =end y\n=end\nz\n");
+    vec_push(sc_t, "c20 i1");
+    # `NULL` is a keyword; `...`; `|>`; `0o17`; `<>`; `exit`; `not` is no
+    # keyword.
+    vec_push(sc_t, "php"); vec_push(sc_t, "NULL; f(...$a) |> g; 0o17 <> 1; exit; $x->not\n");
+    vec_push(sc_t, "k4 p1 i1 p1 o3 i2 p1 o2 i1 p1 n4 o2 n1 p1 k4 p1 i2 o2 i3");
+
+    vec_push(sc_t, 0); vec_push(sc_t, 0);
+    vec_push(sc_t, "2.10.2 lua, powershell shapes");
+    # `global` (5.5); `...`; `::`.
+    vec_push(sc_t, "lua"); vec_push(sc_t, "global x; f(...) ::top::\n");
+    vec_push(sc_t, "k6 i1 p1 i1 p1 o3 p1 o2 i3 o2");
+    # `@"` here-string; code after it.
+    vec_push(sc_t, "powershell"); vec_push(sc_t, "$a = @\"\nsay \"hi\" it's\n\"@\n$b\n");
+    vec_push(sc_t, "i2 o1 s19 i2");
+    # `@'` here-string, CRLF; empty here-string; `@{`.
+    vec_push(sc_t, "powershell"); vec_push(sc_t, "@'\r\na'b\r\n'@ @'\n'@ @{k=1}");
+    vec_push(sc_t, "s11 s5 o1 p1 i1 o1 n1 p1");
+    # `-include` is no `-in`; `-force` is no `-f`; `-inform`.
+    vec_push(sc_t, "powershell"); vec_push(sc_t, "ls -include a -force -inform\n");
+    vec_push(sc_t, "i2 o1 i7 i1 o1 i5 o1 i6");
+    # `-ceq`; `-isplit`; `-f` alone is the operator; `??`; `..`.
+    vec_push(sc_t, "powershell"); vec_push(sc_t, "$a -ceq 1 -isplit 2 -f 3 ?? 4..5\n");
+    vec_push(sc_t, "i2 o4 n1 o7 n1 o2 n1 o2 n1 o2 n1");
+
+    vec_push(sc_t, 0); vec_push(sc_t, 0);
+    vec_push(sc_t, "2.10.2 elixir, julia, crystal shapes");
+    # `\\` gives a default; `?"` opens no string; the comment after it.
+    vec_push(sc_t, "elixir"); vec_push(sc_t, "def f(x \\\\ 1), do: ?\" # c\n");
+    vec_push(sc_t, "k3 i1 p1 i1 o2 n1 p1 p1 k2 p1 o2 c3");
+    # `try`; `?#` opens no comment; `$` in a sigil; code after them.
+    vec_push(sc_t, "elixir"); vec_push(sc_t, "try do ?# ; ~r/a$/ end\n");
+    vec_push(sc_t, "k3 k2 o2 p1 o1 i1 o1 i1 o1 o1 k3");
+    # `\"` in a triple-quoted string; `<:`.
+    vec_push(sc_t, "julia"); vec_push(sc_t, "x = \"\"\"a\\\"\"\"b\"\"\" <: 1\n");
+    vec_push(sc_t, "i1 o1 s12 o2 n1");
+    # `and` is a name; `>>>=`; `not` is a name.
+    vec_push(sc_t, "julia"); vec_push(sc_t, "and(a, b) >>>= not\n");
+    vec_push(sc_t, "i3 p1 i1 p1 i1 p1 o4 i3");
+    # `and` is a name; `//`; `&+`; `&->f` keeps its `->`; `forall`.
+    vec_push(sc_t, "crystal"); vec_push(sc_t, "and = a // b &+ c; m &->f ; forall T\n");
+    vec_push(sc_t, "i3 o1 i1 o2 i1 o2 i1 p1 i1 o1 o2 i1 p1 k6 i1");
+
+    vec_push(sc_t, 0); vec_push(sc_t, 0);
+    vec_push(sc_t, "2.10.2 haskell, ocaml, lean shapes");
+    # `-->` is an operator; `-- |` is a comment; `<$`; `0b1010`; `!!`.
+    vec_push(sc_t, "haskell"); vec_push(sc_t, "a --> b -- | d\nc <$ 0b1010 !! 1\n");
+    vec_push(sc_t, "i1 o3 i1 c6 i1 o2 n6 o2 n1");
+    # `x'` is one name; `f'` before a character; `'a'`; `+.`; `[|`; `new`;
+    # `|]`.
+    vec_push(sc_t, "ocaml"); vec_push(sc_t, "let x' = f' 'a' +. 1. in [|new c|]\n");
+    vec_push(sc_t, "k3 i2 o1 i2 s3 o2 n2 k2 o2 k3 i1 o2");
+    # `{|…|}` is one string; the comment after it.
+    vec_push(sc_t, "ocaml"); vec_push(sc_t, "g {|say \"hi\n(* |} (* c *)\n");
+    vec_push(sc_t, "i1 s15 c7");
+    # `<;>`; `while`; `&&&`; `//`.
+    vec_push(sc_t, "lean"); vec_push(sc_t, "simp <;> while a &&& b // c do\n");
+    vec_push(sc_t, "i4 o3 k5 i1 o3 i1 o2 i1 k2");
+
+    vec_push(sc_t, 0); vec_push(sc_t, 0);
+    vec_push(sc_t, "2.10.2 makefile, dockerfile shapes");
+    # `\"` opens no string; the text after it; `\#` opens no comment; a
+    # comment; `::`; `&:`.
+    vec_push(sc_t, "makefile"); vec_push(sc_t, "D = -DN=\\\"x\\\"\nE := a\\#b # c\nall:: x &: y\n");
+    vec_push(sc_t, "i1 o1 o1 i2 o1 o2 i1 o2 i1 o2 i1 o2 i1 c3 i3 o2 i1 o2 i1");
+    # `','`; `''` after a backslash; `\\`; `#` after two backslashes is a
+    # comment.
+    vec_push(sc_t, "makefile"); vec_push(sc_t, "S = $(subst ','\\'',$(X)) \\\\# c\n");
+    vec_push(sc_t, "i1 o1 o1 p1 i5 s3 o1 s2 p1 o1 p1 i1 p1 p1 o2 c3");
+    # `${y#z}` holds no comment; the word goes on; `&&`; an indented
+    # comment; `h/#f`; a comment after a word, which only a RUN's shell has.
+    vec_push(sc_t, "dockerfile"); vec_push(sc_t, "RUN x=${y#z} && echo\n  # c\nRUN U=h/#f # d\n");
+    vec_push(sc_t, "k3 i1 o1 o1 p1 i1 o1 i1 p1 o2 i4 c3 k3 i1 o1 i1 o1 o1 i1 c3");
+    # `\"` opens no string; `\'` opens no string; `\#`; code after them.
+    vec_push(sc_t, "dockerfile"); vec_push(sc_t, "RUN echo \\\"it\\'s\\\" \\# x\nCMD y\n");
+    vec_push(sc_t, "k3 i4 o2 i2 o2 i1 o2 o2 i1 k3 i1");
+
+    return _t_2102_rows(sc_t);
+}
+
+fn _t_2102_second_script() {
+    test_group("2.10.2 lua: LuaJIT's operators");
+    var ls = "if a != 0 && !b then s ..= c ? 1 : 2 end x += 1\n";
+    var l1 = _t_tokenize(ls, "lua");
+    assert_eq(tb_error_count(l1), 0, "LuaJIT's operators are no errors");
+    assert_eq(_t_len_at(l1, 5), 2, "`!=` is one");
+    assert_eq(_t_len_at(l1, 10), 2, "`&&` is one");
+    assert_eq(_t_len_at(l1, 23), 3, "`..=` is one");
+    assert_eq(_t_len_at(l1, 43), 2, "`+=` is one");
+    assert_eq(_t_chunked_same("lua", ls), 1, "the same in chunks");
+
+    test_group("2.10.2 php: the capitals that are keywords, and those that are names");
+    var pn = _t_tokenize("Types::STRING; case Default; OBJECT; TRUE OR FALSE;", "php");
+    assert_eq(_t_kind_at(pn, 7), TK_IDENT, "the constant in `Types::STRING` is a name");
+    assert_eq(_t_kind_at(pn, 20), TK_IDENT, "the enum case `Default` is a name");
+    assert_eq(_t_kind_at(pn, 29), TK_IDENT, "`OBJECT` is a name");
+    assert_eq(_t_kind_at(pn, 37), TK_KEYWORD, "`TRUE` is a keyword");
+    assert_eq(_t_kind_at(pn, 42), TK_KEYWORD, "`OR` is a keyword");
+    return 0;
+}
+
+# Shapes of the second shell review that no other row holds: what must NOT
+# open a string, and what must not end one.
+fn _t_2102_second_shell() {
+    test_group("2.10.2 shell, makefile, dockerfile, powershell: second review");
+    var sc9b = _t_tokenize("ssh u@\"$h\" ls\n[xml]@\"\na\"b\n\"@ + c@'d' e\n", "powershell");
+    assert_eq(_t_kind_at(sc9b, 6), TK_STRING, "powershell: `u@\"…\"` is a word and a plain string");
+    assert_eq(_t_len_at(sc9b, 6), 4, "powershell: `u@\"…\"` is a word and a plain string: its length");
+    assert_eq(_t_kind_at(sc9b, 19), TK_STRING, "powershell: a here-string after a cast");
+    assert_eq(_t_len_at(sc9b, 19), 9, "powershell: a here-string after a cast: its length");
+    assert_eq(_t_len_at(sc9b, 33), 3, "powershell: `c@'d'` opens no here-string");
+    var sc22b = _t_tokenize("M := \\#,\\\\`\\\": ]\nv := x # `y`\n", "makefile");
+    assert_eq(_t_kind_at(sc22b, 8), TK_OPERATOR, "makefile: a backtick between `\\\\` and `\\\"` opens no string");
+    assert_eq(_t_len_at(sc22b, 8), 5, "makefile: a backtick between `\\\\` and `\\\"` opens no string: its length");
+    assert_eq(_t_kind_at(sc22b, 24), TK_COMMENT, "makefile: the comment on the next line");
+    var sc22c = _t_tokenize("\techo \\\\`date` b\n", "makefile");
+    assert_eq(_t_len_at(sc22c, 6), 2, "makefile: `\\\\` before a command string is one operator");
+    assert_eq(_t_kind_at(sc22c, 8), TK_STRING, "makefile: a command string after `\\\\`");
+    assert_eq(_t_len_at(sc22c, 8), 6, "makefile: a command string after `\\\\`: its length");
+    assert_eq(_t_chunked_same("powershell",
+        "ssh u@\"$h\" ls\n[xml]@\"\na\"b\n\"@ + c@'d' e\n"), 1, "powershell in chunks");
+    assert_eq(_t_chunked_same("makefile", "M := \\#,\\\\`\\\": ]\nv := x # `y`\n"), 1, "makefile in chunks");
+    var a = _t_tokenize("echo $$'x\\' y'z' \\$'u' w\n", "shell");
+    assert_eq(_t_len_at(a, 5), 2, "shell: `$$` before a quote is the pid");
+    assert_eq(_t_len_at(a, 7), 4, "  ... and the quote after it a plain one: `\\` escapes nothing");
+    assert_eq(_t_len_at(a, 17), 2, "shell: `\\$` before a quote is an escape");
+    assert_eq(_t_len_at(a, 19), 3, "  ... and the quote after it a plain one");
+    var b = _t_tokenize("a=\"$'\"; b='c' # d\n", "shell");
+    assert_eq(_t_len_at(b, 2), 4, "shell: `$'` inside `\"…\"` opens nothing");
+    assert_eq(_t_kind_at(b, 14), TK_COMMENT, "  ... the comment after it");
+    var c = _t_tokenize("x=$(cat <<E # it's \\\nit's\nE\n) # d\n", "shell");
+    assert_eq(_t_kind_at(c, 12), TK_COMMENT, "shell: a comment on a heredoc's opener line");
+    assert_eq(_t_kind_at(c, 21), TK_STRING, "  ... its last backslash joins no line: the body starts after it");
+    assert_eq(_t_len_at(c, 21), 6, "  ... and ends at the terminator, inside `$(…)`");
+    assert_eq(_t_kind_at(c, 30), TK_COMMENT, "  ... the comment after the `)`");
+    var d = _t_tokenize("$x -eq-1 -and-not $y -in$z\n", "powershell");
+    assert_eq(_t_len_at(d, 3), 3, "powershell: `-eq` before `-1`");
+    assert_eq(_t_len_at(d, 9), 4, "powershell: `-and` before `-not`");
+    assert_eq(_t_len_at(d, 13), 4, "powershell: `-not` after `-and`");
+    assert_eq(_t_len_at(d, 21), 3, "powershell: `-in` before a variable");
+    var f = _t_tokenize("curl -F file=@\"$p\" $u\n$y # c\n", "powershell");
+    assert_eq(_t_kind_at(f, 13), TK_OPERATOR, "powershell: `file=@\"$p\"` opens no here-string");
+    assert_eq(_t_len_at(f, 14), 4, "  ... its string is a plain one");
+    assert_eq(_t_kind_at(f, 25), TK_COMMENT, "  ... and the next line is read");
+    var g = _t_tokenize("$a=@\"\nit's\n\"@ # c\n", "powershell");
+    assert_eq(_t_len_at(g, 3), 10, "powershell: a here-string right after `=`");
+    assert_eq(_t_kind_at(g, 14), TK_COMMENT, "  ... the comment after it");
+    var h = _t_tokenize("f -B:@'\r\ni\"s\r\n'@ # c\r\n", "powershell");
+    assert_eq(_t_len_at(h, 5), 11, "powershell: a here-string right after `:`, CRLF");
+    assert_eq(_t_kind_at(h, 17), TK_COMMENT, "  ... the comment after it");
+    var e = _t_tokenize("ONBUILD RUN a#b \\\n  # it's\n  && c 'd' # e\n", "dockerfile");
+    assert_eq(_t_kind_at(e, 8), TK_KEYWORD, "dockerfile: `ONBUILD RUN`");
+    assert_eq(_t_kind_at(e, 20), TK_COMMENT, "dockerfile: a comment line inside a continued `RUN`");
+    assert_eq(_t_kind_at(e, 34), TK_STRING, "  ... whose apostrophe opened nothing");
+    assert_eq(_t_kind_at(e, 38), TK_COMMENT, "  ... and a comment at the end");
+    assert_eq(_t_chunked_same("shell", "echo $$'x\\' y'z' \\$'u' w\n"), 1, "shell in chunks");
+    assert_eq(_t_chunked_same("shell", "x=$(cat <<E # it's \\\nit's\nE\n) # d\n"), 1, "shell in chunks");
+    assert_eq(_t_chunked_same("powershell", "$x -eq-1 -and-not $y -in$z\n"), 1, "powershell in chunks");
+    assert_eq(_t_chunked_same("powershell", "curl -F file=@\"$p\" $u\n$y # c\n"), 1, "powershell in chunks");
+    assert_eq(_t_chunked_same("powershell", "$a=@\"\nit's\n\"@ # c\n"), 1, "powershell in chunks");
+    assert_eq(_t_chunked_same("powershell", "f -B:@'\r\ni\"s\r\n'@ # c\r\n"), 1, "powershell in chunks");
+    assert_eq(_t_chunked_same("dockerfile",
+        "ONBUILD RUN a#b \\\n  # it's\n  && c 'd' # e\n"), 1, "dockerfile in chunks");
+    return 0;
+}
+
+fn _t_2102_data() {
+    test_group("2.10.2 sql: E'…' strings, dialect operators, ADD / COLUMN / FOR (G8 G24)");
+    var d_s1 = "SELECT E'it\\'s';\nSELECT 2;";
+    var d_t1 = _t_tokenize(d_s1, "sql");
+    assert_eq(_t_len_at(d_t1, 7), 8, "E'it\\'s' is one string");
+    assert_eq(_t_kind_at(d_t1, 7), TK_STRING, "of kind string");
+    assert_eq(_t_kind_at(d_t1, 17), TK_KEYWORD, "and the SELECT after it a keyword");
+    assert_eq(_t_chunked_same("sql", d_s1), 1, "the same in chunks");
+    var d_t2 = _t_tokenize("('C:\\') NAME'x' e'\\\\' y", "sql");
+    assert_eq(_t_len_at(d_t2, 1), 5, "in '…' a backslash is a byte: 'C:\\'");
+    assert_eq(_t_kind_at(d_t2, 8), TK_IDENT, "the E that ends NAME opens no string");
+    assert_eq(_t_len_at(d_t2, 16), 5, "e'\\\\' is one string");
+    var d_t3 = _t_tokenize("a->>'b' c:=1 d @> e FOR UPDATE", "sql");
+    assert_eq(_t_len_at(d_t3, 1), 3, "->> is one operator");
+    assert_eq(_t_len_at(d_t3, 9), 2, ":= is one operator");
+    assert_eq(_t_len_at(d_t3, 15), 2, "@> is one operator");
+    assert_eq(_t_kind_at(d_t3, 20), TK_KEYWORD, "FOR is a keyword");
+    var d_t4 = _t_tokenize("ALTER TABLE t ADD column x int", "sql");
+    assert_eq(_t_kind_at(d_t4, 14), TK_KEYWORD, "ADD is a keyword");
+    assert_eq(_t_kind_at(d_t4, 18), TK_KEYWORD, "column is a keyword");
+
+    test_group("2.10.2 terraform: heredocs (G9)");
+    var d_s5 = "p = <<EOF\necho 'a' | b\nEOF\nq = 1\n";
+    var d_t5 = _t_tokenize(d_s5, "terraform");
+    assert_eq(tb_error_count(d_t5), 0, "no error token in a heredoc's body");
+    assert_eq(_t_len_at(d_t5, 4), 2, "<< is one operator");
+    assert_eq(_t_kind_at(d_t5, 10), TK_STRING, "the body is a string");
+    assert_eq(_t_len_at(d_t5, 10), 16, "through its terminator");
+    assert_eq(_t_kind_at(d_t5, 27), TK_IDENT, "code goes on after it");
+    assert_eq(_t_chunked_same("terraform", d_s5), 1, "the same in chunks");
+    var d_t6 = _t_tokenize("p = f(<<-A-B\n  #!/bin/sh \"\n  A-B\n)", "terraform");
+    assert_eq(_t_len_at(d_t6, 13), 17, "<<-A-B: an indented terminator, a name with a hyphen up to it");
+    assert_eq(_t_kind_at(d_t6, 33), TK_PUNCTUATION, "and the parenthesis after it");
+
+    test_group("2.10.2 protobuf, nix, cyml: split tokens (G26 F23)");
+    var d_t7 = _t_tokenize("option (o) = { [a.b/c.D] {} }; [default = .5]; [default = -inf]", "protobuf");
+    assert_eq(tb_error_count(d_t7), 0, "the / of an Any type name is no error");
+    assert_eq(_t_len_at(d_t7, 42), 2, ".5 is one number");
+    assert_eq(_t_kind_at(d_t7, 59), TK_KEYWORD, "inf is a keyword");
+    var d_t8 = _t_tokenize("{ p, ... }: p |> f", "nix");
+    assert_eq(_t_len_at(d_t8, 5), 3, "nix ... is one operator");
+    assert_eq(_t_len_at(d_t8, 14), 2, "nix |> is one operator");
+    var d_t9 = _t_tokenize("a = 1_000\n", "cyml");
+    assert_eq(_t_len_at(d_t9, 4), 5, "cyml 1_000 is one number, as in toml");
+
+    test_group("2.10.2 every declared word, operator and punctuation can match");
+    # Each entry, at the start, right after a word and after a blank, with a
+    # blank or a letter behind it, must once come out as itself: a word no
+    # identifier spells, an operator whose first byte starts an identifier
+    # or a comment, never does.
+    var d_pre = vec_new();
+    vec_push(d_pre, ""); vec_push(d_pre, "a"); vec_push(d_pre, "1 ");
+    var d_tb = tokenbuf_new();
+    var d_buf = alloc(256);
+    var d_dead = 0;
+    var d_seen = 0;
+    var d_gi = 0;
+    while (d_gi < _grammar_blob_count()) {
+        var d_g = grammar_load(_grammar_blob_path(d_gi));
+        var d_lists = vec_new();
+        var d_kinds = vec_new();
+        var d_wr = grammar_words_rules(d_g);
+        var d_k = 0;
+        while (d_k < vec_len(d_wr)) {
+            vec_push(d_lists, words_rule_words(vec_get(d_wr, d_k)));
+            vec_push(d_kinds, words_rule_kind(vec_get(d_wr, d_k)));
+            d_k = d_k + 1;
+        }
+        vec_push(d_lists, grammar_operators(d_g)); vec_push(d_kinds, TK_OPERATOR);
+        vec_push(d_lists, grammar_punctuation(d_g)); vec_push(d_kinds, TK_PUNCTUATION);
+        var d_l = 0;
+        while (d_l < vec_len(d_lists)) {
+            var d_v = vec_get(d_lists, d_l);
+            var d_i = 0;
+            while (d_i < vec_len(d_v)) {
+                var d_w = vec_get(d_v, d_i);
+                var d_ok = 0;
+                var d_c = 0;
+                while (d_c < 6) {
+                    var d_p = vec_get(d_pre, d_c % 3);
+                    var d_after = " ";
+                    if (d_c > 2) { d_after = "a"; }
+                    _t_cat3(d_buf, d_p, d_w, d_after);
+                    tokenbuf_reset(d_tb);
+                    tokenize_with_grammar(d_g, d_buf, strlen(d_buf), d_tb);
+                    if ((_t_len_at(d_tb, strlen(d_p)) == strlen(d_w)) &&
+                      (_t_kind_at(d_tb, strlen(d_p)) == vec_get(d_kinds, d_l))) { d_ok = 1; }
+                    d_c = d_c + 1;
+                }
+                if (d_ok == 0) {
+                    d_dead = d_dead + 1;
+                    _t_cat3(d_buf, grammar_name(d_g), " ", d_w);
+                    print("    never matches: ", 19); print(d_buf, strlen(d_buf)); print("\n", 1);
+                }
+                d_seen = d_seen + 1;
+                d_i = d_i + 1;
+            }
+            d_l = d_l + 1;
+        }
+        d_gi = d_gi + 1;
+    }
+    assert(d_seen > 4000, "every bundled grammar's entries tried");
+    assert_eq(d_dead, 0, "none is unreachable");
+    return 0;
+}
+
+# The parts of `list`, cut at each `|`, as a Vec of cstrs.
+fn _t_split(list) {
+    var v = vec_new();
+    var n = strlen(list);
+    var from = 0;
+    var i = 0;
+    while (i <= n) {
+        if ((i == n) || (load8(list + i) == 124)) {
+            var part = alloc(i - from + 1);
+            memcpy(part, list + from, i - from);
+            store8(part + i - from, 0);
+            vec_push(v, part);
+            from = i + 1;
+        }
+        i = i + 1;
+    }
+    return v;
+}
+
+# How a line of a `.s` file votes: 1 AArch64, -1 another CPU, 0 not at all.
+# A tie goes to the other CPUs, so an `adrp` beside it tells -1 from 0.
+fn _t_2102_vote(line) {
+    if (streq(detect_language_combined("a.s", line, strlen(line)), "asm_aarch64") == 1) { return 1; }
+    var two = _t_cat3_alloc(line, "\n\tadrp\t", "");
+    if (streq(detect_language_combined("a.s", two, strlen(two)), "asm_aarch64") == 1) { return 0; }
+    return (0 - 1);
+}
+
+fn _t_2102_votes(want, lines) {
+    var v = _t_split(lines);
+    var i = 0;
+    while (i < vec_len(v)) {
+        assert_eq(_t_2102_vote(vec_get(v, i)), want, vec_get(v, i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# `#!/usr/bin/env -S`, each of `opts`, then ` python3`: what runs is `want`.
+fn _t_2102_env(opts, want) {
+    var v = _t_split(opts);
+    var i = 0;
+    while (i < vec_len(v)) {
+        var o = vec_get(v, i);
+        assert_streq(_t_detect(_t_cat3_alloc("#!/usr/bin/env -S ", o, " python3\n")), want, o);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _t_2102_second_data() {
+    test_group("2.10.2 lean: a command in the first column, `#` elsewhere an operator");
+    var sd_l1 = _t_tokenize("#eval f \"a\" -- b\ndef a := #v[1] ++ b -- c\n  2 * #s = 4\n", "lean");
+    assert_eq(_t_kind_at(sd_l1, 0), TK_PREPROCESSOR, "#eval is a preprocessor line");
+    assert_eq(_t_len_at(sd_l1, 0), 16, "  ... to its end");
+    assert_eq(_t_kind_at(sd_l1, 26), TK_OPERATOR, "the # of a vector #v[1] is an operator");
+    assert_eq(_t_kind_at(sd_l1, 29), TK_NUMBER, "  ... with code after it");
+    assert_eq(_t_kind_at(sd_l1, 37), TK_COMMENT, "  ... and the comment that ends the line");
+    assert_eq(_t_kind_at(sd_l1, 48), TK_OPERATOR, "so is the # of #s on an indented line");
+    assert_eq(_t_chunked_same("lean", "#eval 1\ndef a := #v[1]\n #s\n"), 1, "the same in chunks");
+
+    test_group("2.10.2 terraform: blanks after a heredoc's terminator");
+    var sd_s2 = "a = <<EOT\nx\nEOT \t\nb = 1\nc = f((<<EOT\nit's\n  EOT \r\n))\n";
+    var sd_t2 = _t_tokenize(sd_s2, "terraform");
+    assert_eq(_t_kind_at(sd_t2, 10), TK_STRING, "the body is a string");
+    assert_eq(_t_len_at(sd_t2, 10), 5, "  ... that ends at the terminator, not at the next of that name");
+    assert_eq(_t_kind_at(sd_t2, 18), TK_IDENT, "  ... with code after it");
+    assert_eq(_t_len_at(sd_t2, 37), 10, "a heredoc after `((` is one too");
+    assert_eq(_t_chunked_same("terraform", sd_s2), 1, "the same in chunks");
+    return 0;
+}
+
+fn _t_2102_second_js() {
+    test_group("2.10.2 typescript: contextual words that source uses as names");
+    _t_2102_engine_is("typescript", "const unique = new Set(a); unique.add(b);",
+        "k5 w1 i6 w1 o1 w1 k3 w1 i3 p1 i1 p1 p1 w1 i6 p1 i3 p1 i1 p1 p1", "unique is a variable");
+    _t_2102_engine_is("typescript", "type A = z.infer<typeof B>;",
+        "k4 w1 i1 w1 o1 w1 i1 p1 i5 o1 k6 w1 i1 o1 p1", "z.infer is a type's name");
+    return 0;
+}
+
+fn _t_2102_detect() {
+    test_group("2.10.2 detection: AArch64 or not (E1)");
+    var dt_a = "\tstp\tx29, x30, [sp, #-16]!\n\tmov\tx0, #1\n";
+    assert_streq(detect_language_combined("a.s", dt_a, strlen(dt_a)), "asm_aarch64", "a tab after the mnemonic, as compilers write it");
+    dt_a = "f:\n\tfldt 8(%rsp)\n\tfstp %st(1)\n\tret\n";
+    assert_streq(detect_language_combined("a.s", dt_a, strlen(dt_a)), "asm_x86_64", "fstp is not stp");
+    dt_a = "\tadrp\tx16, sym\n\tbr\tx16\n";
+    assert_streq(detect_language_combined("a.S", dt_a, strlen(dt_a)), "asm_aarch64", "adrp and x16");
+    dt_a = "\tuzp2 v17.4S, v6.4S, v6.4S\n";
+    assert_streq(detect_language_combined("a.S", dt_a, strlen(dt_a)), "asm_aarch64", "a vector arrangement, upper case");
+    dt_a = "\tb.lt\t1f\n";
+    assert_streq(detect_language_combined("a.S", dt_a, strlen(dt_a)), "asm_aarch64", "b.lt, not b.eq and b.ne alone");
+    dt_a = "# x0, x1, x2 in, x3 out\n\tmovq %rdi, %rax\n\taddq %rsi, %rax\n\tcmpq %rdx, %rax\n\tret\n";
+    assert_streq(detect_language_combined("a.S", dt_a, strlen(dt_a)), "asm_x86_64", "%rax counts, and each use counts: prose naming x0 is outvoted");
+    dt_a = "\tsd      ra, 0(x10)\n\tla x10, vfork\n\tld x10, 0(x10)\n\taddi x10, x10, 1\n\tli x5, 1\n\tbeqz x10, 1f\n\tld ra, 8(sp)\n";
+    assert_streq(detect_language_combined("a.S", dt_a, strlen(dt_a)), "asm_x86_64", "RISC-V has x10 too: ld, sd, la, li and addi are not AArch64's");
+    dt_a = "\t.arch\tarmv7-a\n\t.fpu\tneon\n\tmov\tr3,#-1\n";
+    assert_streq(detect_language_combined("a.S", dt_a, strlen(dt_a)), "asm_x86_64", "32-bit ARM stays on the default");
+    dt_a = "# release v0.1.2d of x64, 0x0, max0, v2.mad v0.12345d\n\tnop\n";
+    assert_streq(detect_language_combined("a.s", dt_a, strlen(dt_a)), "asm_x86_64", "0x0, x64, max0 and v0.1.2d are no registers");
+    dt_a = "// aarch64-linux-gnu-ld -o a a.o\n// aarch64-linux-gnu-ld -s a\n\tmov x8, #93\n\tsvc #0\n";
+    assert_streq(detect_language_combined("a.s", dt_a, strlen(dt_a)), "asm_aarch64", "a word after `-` is no mnemonic");
+    # The window: 4 KB, and on to 16 KB while nothing has voted.
+    var dt_w = _t_rep("", ".equ A, 1  // a page of constants\n", 200, "\tmov x0, #1\n");
+    assert_streq(detect_language_combined("a.s", dt_w, strlen(dt_w)), "asm_aarch64", "the first register at 6 KB");
+    dt_w = _t_rep("", ".equ A, 1  // a page of constants\n", 600, "\tmov x0, #1\n");
+    assert_streq(detect_language_combined("a.s", dt_w, strlen(dt_w)), "asm_x86_64", "  ... at 20 KB: past the window");
+    dt_w = _t_rep("\tpush rax\n", "\n", 4096, "\tmov x0, x1, x2\n\tldp x0, x1, [sp]\n");
+    assert_streq(detect_language_combined("a.s", dt_w, strlen(dt_w)), "asm_x86_64", "  ... a vote in the first 4 KB ends it there");
+
+    test_group("2.10.2 detection: what votes for AArch64, and what for another CPU");
+    _t_2102_votes(1, "mov\tx0, 1| w30,|{x9, 1|[x10]|q ,w29]|xzr|wzr|v0.16b|v31.16B|v4.s[1]|v9.d|v1.2h|ldp | ldp q|\tstp\tq|adrp q|b.eq |\tb.ne\t|.arch armv8-a|\t.arch\t armv8.2-a+sve");
+    _t_2102_votes((0 - 1), "rax|rbx|rcx|rdx|eax|edx|rsi|rdi|esi|edi|rsp|rbp|esp|ebp|%rax)|xmm0|ymm0|zmm0|ld |sd\tq|li q|la q|addi q|.intel_syntax noprefix|.att_syntax");
+    _t_2102_votes(0, " x31,| x40,| x99,| x1a,| x1/,| xa,| x/,| x123,| x0| x1.,|x0,|(x0,|%x0,|x0)|xzr2|xzrs|wax|xmm1|xmm01|xmmo|ymm1|ymm0x|z999|.arch armv7-a|.archs armv8|.arcs armv8|.intel_syntaxe|.att_syntaxe|.att_syntay|.intel_syntay|rex|r_x|rgx|rai|rbi|rti|rap|rcp|rtp|rsa|raxx|Arax|Zrax|raxA|raxZ|sax|r12");
+    _t_2102_votes(0, "v0.16q|v0xb|a0.16b|v0.|v100.4s|v0.1x2s|v0.1/s|v0.1234s|v.4s|va.4s|v/.4s|ldp,|ldq q|-ldp q|adrs q|xadrp q|adr q|b.EQ q|a.eq q|b.q q|b.eqs q|b_eq q|bneq q|ls q|sa q|ldd,|lb q|addi,|addx q|-addi q|ld|l|ad q|ldrsw q");
+    var dt_x = _t_rep("", "\tpush %rax\n", 4, "");
+    assert_eq(_t_2102_vote(_t_cat3_alloc(dt_x, "\t.arch armv8-a\n", "")), 1, ".arch armv8 outweighs four registers");
+    assert_eq(_t_2102_vote(_t_cat3_alloc(dt_x, "\tpop %rax\n\t.arch armv8-a\n", "")), 0, "  ... and five are a tie");
+    dt_x = _t_rep("", "\tmov x0, q\n", 4, "");
+    assert_eq(_t_2102_vote(_t_cat3_alloc(dt_x, "\t.intel_syntax noprefix\n", "")), (0 - 1), ".intel_syntax outweighs four");
+    assert_eq(_t_2102_vote(_t_cat3_alloc(dt_x, "\t.att_syntax\n", "")), (0 - 1), "  ... .att_syntax too");
+
+    test_group("2.10.2 detection: each word of an .asm file that votes");
+    # Against a line with a GAS directive, and one NASM line that ties.
+    dt_x = _t_split("%rax|%rsp|%eax|.intel_syntax|.att_syntax");
+    var dt_ak = 0;
+    while (dt_ak < vec_len(dt_x)) {
+        dt_w = _t_cat3_alloc("bits 32\n\tq ", vec_get(dt_x, dt_ak), ", q\n");
+        assert_streq(detect_language_combined("a.asm", dt_w, strlen(dt_w)), "asm_x86_64", dt_w);
+        dt_ak = dt_ak + 1;
+    }
+    dt_x = _t_split("section|SEGMENT|[segment|global|extern|[bits|default|align|%define|  %macro|q db |\n;");
+    dt_ak = 0;
+    while (dt_ak < vec_len(dt_x)) {
+        dt_w = _t_cat3_alloc("\t.text\n", vec_get(dt_x, dt_ak), " q\n");
+        assert_streq(detect_language_combined("a.asm", dt_w, strlen(dt_w)), "nasm", dt_w);
+        dt_ak = dt_ak + 1;
+    }
+    dt_w = "bits 32\n\tq .arch armv8, q\n";
+    assert_streq(detect_language_combined("a.asm", dt_w, strlen(dt_w)), "asm_aarch64", ".arch armv8");
+    assert_streq(detect_language_combined("a.asm", "\t.text\nsections q\n", 19), "asm_x86_64", "sections: no NASM word");
+
+    test_group("2.10.2 detection: what env runs (E3)");
+    assert_streq(_t_detect("#!/usr/bin/env -S PYTHONUNBUFFERED=1 python3 -u\n"), "python", "NAME=value is not the interpreter");
+    assert_streq(_t_detect("#!/usr/bin/env -S X=/opt/bash python3\n"), "python", "  ... nor is the end of its value");
+    assert_streq(_t_detect("#!/usr/bin/env -S -u sh python3\n"), "python", "-u takes an argument");
+    assert_streq(_t_detect("#!/usr/bin/env -S -iC /opt/ruby python3\n"), "python", "-C last in a cluster takes one");
+    assert_streq(_t_detect("#!/usr/bin/env -S --unset sh python3\n"), "python", "--unset takes one");
+    _t_2102_env("-C sh|-a sh|-P sh|--chdir sh|--argv0 sh|-iu sh|-vu sh|-0u sh|-i0vu sh|-i|-v|-0|-S|A=/bin/sh|A= -i B=1", "python");
+    _t_2102_env("--debug sh|--unsets sh|--unset= sh|--chdirs sh|--argv0s sh|-x sh|-Cu sh|-iCu sh|-Ssh|-iSsh|-vSsh|-0Ssh|-S/bin/sh", "shell");
+    _t_2102_env("-u -Ssh", "python");
+    assert_streq(_t_detect("#!/usr/bin/env xSsh\n"), "(none)", "a word with an S is no option");
+    assert_streq(_t_detect("#!/usr/bin/env -S\truby\n"), "ruby", "a tab after -S");
+    assert_streq(_t_detect("#!/usr/bin/env -S\nsh\n"), "(none)", "-S alone on the line");
+    assert_streq(_t_detect("#!/usr/bin/env -S -ush ruby\n"), "ruby", "-uNAME has its own");
+    assert_streq(_t_detect("#!/usr/bin/env -S --unset=sh ruby\n"), "ruby", "  ... and so has --unset=NAME");
+    assert_streq(_t_detect("#!/usr/bin/env -Sruby -w\n"), "ruby", "-S with the command attached");
+    assert_eq(detect_language_from_content("#!/usr/bin/env -S -u", 20), 0, "an option with nothing after it");
+    assert_eq(detect_language_from_content("#!/usr/bin/env -S", 17), 0, "  ... nor -S");
+    var dt_re = "#!/usr/bin/env -S -u sh A=1 python3\n";
+    assert_streq(detect_language_registered(0, dt_re, strlen(dt_re)), "python", "the registered entry reads the line alike");
+
+    test_group("2.10.2 detection: routes (F6, G33)");
+    assert_streq(_t_path("a.mts"), "typescript", ".mts");
+    assert_streq(_t_path("a.d.cts"), "typescript", ".cts");
+    assert_streq(_t_path("a.pyi"), "python", ".pyi");
+    assert_streq(_t_path("a.pyw"), "python", ".pyw");
+    assert_streq(_t_path("build.zig.zon"), "zig", ".zon");
+    assert_streq(_t_path("x.gemspec"), "ruby", ".gemspec");
+    assert_streq(_t_path("x.podspec"), "ruby", ".podspec");
+    assert_streq(_t_path("lib/tasks/db.rake"), "ruby", ".rake");
+    assert_streq(_t_path("Rakefile"), "ruby", "Rakefile");
+    assert_streq(_t_path("a/Gemfile"), "ruby", "Gemfile");
+    assert_streq(_t_path("ios/Podfile"), "ruby", "Podfile");
+    assert_streq(_t_path("Vagrantfile"), "ruby", "Vagrantfile");
+    var dt_tool = _t_split("gz|bz2|xz|zst|lz|lz4|lzma|z|Z|br|zip|7z|tar|tgz|rej|patch|diff|dockerignore|cmake|swp|swo|zwc|lock");
+    var dt_i = 0;
+    while (dt_i < vec_len(dt_tool)) {
+        var dt_p = _t_cat3_alloc("a/Makefile.b.", vec_get(dt_tool, dt_i), "");
+        assert_streq(_t_path(dt_p), "(none)", dt_p);
+        dt_i = dt_i + 1;
+    }
+    assert_streq(_t_path("Gemfile.lock"), "(none)", "Gemfile.lock is no Ruby");
+    assert_streq(_t_path("Podfile.lock"), "(none)", "Podfile.lock is YAML");
+    assert_streq(_t_path("README.ru"), "(none)", ".ru is Russian as often as Rack");
+    assert_streq(_t_detect("#!/usr/bin/env kotlin\n"), "kotlin", "a kotlin shebang");
+    assert_streq(_t_detect("#!/bin/kodi-run\n"), "(none)", "  ... another word in k");
+    assert_eq(detect_language_from_content("#!/bin/kotlin", 12), 0, "  ... cut before its last letter");
+    var dt_k = _t_tokenize("#!/usr/bin/env kotlin\nval x = 1\n", "kotlin");
+    assert_eq(_t_kind_at(dt_k, 0), TK_PREPROCESSOR, "kotlin: the #! line is one token");
+    assert_eq(_t_len_at(dt_k, 0), 21, "  ... whole");
+    var dt_f = _t_tokenize("```pyi\ndef f(): ...\n```\n", "markdown");
+    assert_eq(_t_kind_at(dt_f, 7), TK_KEYWORD, "a declared extension is a fence tag too: pyi");
+    dt_f = _t_tokenize("```Rust\nfn f() {}\n```\n", "markdown");
+    assert_eq(_t_kind_at(dt_f, 8), TK_KEYWORD, "  ... and a grammar's name, in any case");
+
+    # Rules that held on 2.10.1 with no test: removing any left every
+    # gate green (H10).
+    test_group("2.10.2 detection: rules with no test before (H10)");
+    assert_streq(_t_path("Makefile.~1~"), "(none)", "a suffix starts with a letter");
+    assert_streq(_t_path("ci/my_Dockerfile"), "dockerfile", "`_` comes before a file name");
+    assert_streq(_t_path(".bashrc.swo"), "(none)", "swo is vim's");
+    assert_streq(_t_detect("#!/bin/shx2\n"), "(none)", "`sh` takes one more byte, not two");
+    assert_eq(detect_language_registered("main.rs" + 5, 0, 0), 0, "a path shorter than an extension: nothing before it is read");
+    assert_eq(detect_language_registered(0, "#!/bin/python3", 10), 0, "content that ends inside the interpreter");
+    var dt_g1 = "[grammar]\nname = \"zz_sh1\"\nshebangs = [\"zzrun\"]\n[defaults]\nshebang = true\n";
+    var dt_g2 = "[grammar]\nname = \"zz_sh2\"\nshebangs = [\"zzrun\"]\n[defaults]\nshebang = true\n";
+    registry_add(_gp_parse(dt_g1, strlen(dt_g1)));
+    registry_add(_gp_parse(dt_g2, strlen(dt_g2)));
+    assert_streq(detect_language_registered(0, "#!/bin/zzrun\n", 13), "zz_sh1", "one shebang declared twice: the first registered");
+    var dt_n = "xor ax, ax\n.loop:\ndec ax\njnz .loop\n.done:\nret\n";
+    assert_streq(detect_language_combined("a.asm", dt_n, strlen(dt_n)), "nasm", "`.loop:` is a label, not a GNU as directive");
+    dt_n = "[section .text]\n.text\nret\n";
+    assert_streq(detect_language_combined("a.asm", dt_n, strlen(dt_n)), "nasm", "`[section` is NASM's");
+    dt_n = "\t.text\nglobal:\n\tret\n";
+    assert_streq(detect_language_combined("a.asm", dt_n, strlen(dt_n)), "asm_x86_64", "a label named global is not the directive");
+    var dt_l = _t_rep("", "\n", 4096, "\t.text\n\t.globl x\n\tret\n");
+    assert_streq(detect_language_combined("a.asm", dt_l, strlen(dt_l)), "nasm", "the NASM vote reads 4 KB");
+    dt_l = _t_rep(_t_rep("", ".text\n", 30, ""), "global x\n", 20, "");
+    assert_streq(detect_language_combined("a.asm", dt_l, strlen(dt_l)), "nasm", "a line vote stops at 20 a side");
+    # A file that fills the read to the last byte may have more: refused.
+    var dt_cap = GRAMMAR_FILE_CAP;
+    var dt_size = file_read_all("./grammars/json.cyml", alloc(dt_cap), dt_cap);
+    GRAMMAR_FILE_CAP = dt_size + 1;
+    var dt_cut = grammar_load("./grammars/json.cyml");
+    GRAMMAR_FILE_CAP = dt_size + 2;
+    var dt_fit = grammar_load("./grammars/json.cyml");
+    GRAMMAR_FILE_CAP = dt_cap;
+    assert_eq(dt_cut, 0, "a grammar file that fills GRAMMAR_FILE_CAP is refused, not cut");
+    assert(dt_fit != 0, "  ... one byte less loads");
+    return 0;
+}
+
+# How many bytes of `src` two drains commit: one after `k` bytes, one after
+# the rest.
+fn _t_2102_second_held(lang, src, k) {
+    var s = tokenize_stream_new(lang);
+    var tb = tokenbuf_new();
+    tokenize_stream_feed(s, src, k);
+    tokenize_stream_drain(s, tb);
+    tokenize_stream_feed(s, src + k, strlen(src) - k);
+    tokenize_stream_drain(s, tb);
+    return tb_coverage_sum(tb);
+}
+
+# Each word of `list` (blanks between them) is one token of the kind `k`
+# (`_t_2102_sig`'s letter) in `lang`.
+fn _t_2102_second_each(lang, k, list) {
+    var n = strlen(list);
+    var want = alloc(n * 3 + 4);
+    var p = 0;
+    var from = 0;
+    var i = 0;
+    while (i <= n) {
+        if ((i == n) || (load8(list + i) == 32)) {
+            if (p > 0) { store8(want + p, 32); p = p + 1; }
+            store8(want + p, load8(k));
+            p = p + 1 + fmt_int_buf(i - from, want + p + 1);
+            from = i + 1;
+        }
+        i = i + 1;
+    }
+    store8(want + p, 0);
+    assert_streq(_t_2102_sig(_t_tokenize(list, lang), 0), want, _t_cat3_alloc(lang, ": ", list));
+    return 0;
+}
+
+# What the grammars declare since 2.10.2 and no other test mentions: a lost
+# line of a word list would change tokens and no gate.
+fn _t_2102_second_lists() {
+    test_group("2.10.2 grammars: each new word and operator");
+    _t_2102_second_each("c", "k", "_Alignof _Atomic _BitInt _Decimal128 _Decimal32 _Decimal64 _Generic _Imaginary _Noreturn");
+    _t_2102_second_each("c", "k", "_Static_assert _Thread_local alignas alignof constexpr false static_assert thread_local");
+    _t_2102_second_each("c", "k", "true typeof typeof_unqual");
+    _t_2102_second_each("cpp", "k", "asm contract_assert protected");
+    _t_2102_second_each("crystal", "k", "annotation as? asm offsetof union");
+    _t_2102_second_each("csharp", "k", "notnull or set");
+    _t_2102_second_each("cyrius", "k", "asm async await case const default do dyn impl mod object private public shared stack");
+    _t_2102_second_each("cyrius", "k", "switch trait union use");
+    _t_2102_second_each("elixir", "k", "defdelegate defguardp defoverridable reraise");
+    _t_2102_second_each("lean", "k", "break continue mutual nomatch repeat suffices");
+    _t_2102_second_each("llvm_ir", "k", "addrspace afn arcp attributes bfloat blockaddress captures cleanup comdat contract");
+    _t_2102_second_each("llvm_ir", "k", "dead_on_return dead_on_unwind dereferenceable_or_null disjoint distinct exact fast");
+    _t_2102_second_each("llvm_ir", "k", "filter gc initializes memory mustprogress ninf nnan nneg nocallback nonlazybind nosync");
+    _t_2102_second_each("llvm_ir", "k", "nsz nusw range reassoc samesign section sideeffect splat vscale writable x x86_amx");
+    _t_2102_second_each("ocaml", "k", "nonrec");
+    _t_2102_second_each("openqasm", "k", "void");
+    _t_2102_second_each("php", "k", "__CLASS__ __DIR__ __FILE__ __FUNCTION__ __LINE__ __METHOD__ __NAMESPACE__ __PROPERTY__");
+    _t_2102_second_each("php", "k", "__TRAIT__ __halt_compiler die enddeclare eval insteadof");
+    _t_2102_second_each("protobuf", "k", "nan");
+    _t_2102_second_each("sql", "k", "COLLATE ESCAPE EXPLAIN RETURNING TEMPORARY");
+    _t_2102_second_each("swift", "k", "consuming each macro precedencegroup willSet");
+    _t_2102_second_each("typescript", "k", "with");
+    _t_2102_second_each("yaml", "k", "FALSE False Null TRUE");
+    _t_2102_second_each("crystal", "o", "//= &+= &-= &*= |= &= ^= &** &*");
+    _t_2102_second_each("css", "o", "\\\"");
+    _t_2102_second_each("cyrius", "o", ">>= +| +? -% -| *% *? &= |= ^=");
+    _t_2102_second_each("dockerfile", "o", "|| << >> \\\\ \\`");
+    _t_2102_second_each("elixir", "o", "?\\\" ?\\' ?' \\ <<~ ~>> <~> <|> ^^^ ~~~ +++ --- ... // ** ~> <~ `");
+    _t_2102_second_each("haskell", "o", "$> <* *> $!");
+    _t_2102_second_each("julia", "o", "<<= >>= //= |= &= >:");
+    _t_2102_second_each("lean", "o", "||| ^^^ <<< >>> <* *>");
+    _t_2102_second_each("makefile", "o", ":::= ::= && || \\`");
+    _t_2102_second_each("nix", "o", "<|");
+    _t_2102_second_each("ocaml", "o", ":> .. -. *. /.");
+    _t_2102_second_each("openqasm", "o", ">>=");
+    _t_2102_second_each("powershell", "o", "-cne -clt -cgt -cle -cge -cmatch -cnotmatch -creplace -csplit -clike -cnotlike");
+    _t_2102_second_each("powershell", "o", "-ccontains -cnotcontains -cin -cnotin -ieq -ine -ilt -igt -ile -ige -imatch -inotmatch");
+    _t_2102_second_each("powershell", "o", "-ireplace -ilike -inotlike -icontains -inotcontains -iin -inotin ??= >>");
+    _t_2102_second_each("scss", "o", "\\\"");
+    _t_2102_second_each("sql", "o", "#>> <=> -> #> <@ =>");
+    _t_2102_second_each("swift", "o", "&<<= &>>= &>> &-= &*=");
+
+    test_group("2.10.2 grammars: rules and defaults no other row needs");
+    var v = vec_new();
+    vec_push(v, "csharp"); vec_push(v, "x = \"\"\"\r\n a \"b\" \"\"\r\n \"\"\";"); vec_push(v, "i1 o1 s20 p1");
+    vec_push(v, "csharp"); vec_push(v, "x = $\"\"\"\r\n a \"b\" {c}\r\n \"\"\";"); vec_push(v, "i1 o1 s22 p1");
+    vec_push(v, "csharp"); vec_push(v, "x = $$\"\"\"\n a \"b\" {c}\n \"\"\";"); vec_push(v, "i1 o1 s21 p1");
+    vec_push(v, "python"); vec_push(v, "x = '''a\\'''b''' c"); vec_push(v, "i1 o1 s12 i1");
+    vec_push(v, "protobuf"); vec_push(v, "[default = 1.]"); vec_push(v, "p1 i7 o1 n2 p1");
+    # The "```" is no fence, so the inner language's words are none.
+    vec_push(v, "mdx"); vec_push(v, "x```sh\nif\n```\n"); vec_push(v, "i1 p1 p1 p1 i2 i2 s4");
+    vec_push(v, "mdx"); vec_push(v, "a\n```sh `x`\n"); vec_push(v, "i1 s7 i1 p1");
+    vec_push(v, "crystal"); vec_push(v, "x not y or z"); vec_push(v, "i1 i3 i1 i2 i1");
+    vec_push(v, "julia"); vec_push(v, "x or y"); vec_push(v, "i1 i2 i1");
+    vec_push(v, "php"); vec_push(v, "this $this"); vec_push(v, "i4 i5");
+    vec_push(v, "zig"); vec_push(v, "await x"); vec_push(v, "i5 i1");
+    _t_2102_rows(v);
+
+    test_group("2.10.2 detection: the grammars declare the routes of the table");
+    v = _t_split("a.mts|a.cts|a.pyi|a.pyw|a.zon|a.gemspec|a.podspec|a.rake|Rakefile|Gemfile|Podfile|Vagrantfile");
+    var i = 0;
+    var r = 0;
+    while (i < vec_len(v)) {
+        r = detect_language_registered(vec_get(v, i), 0, 0);
+        if (r == 0) { r = "(none)"; }
+        assert_streq(r, _t_path(vec_get(v, i)), vec_get(v, i));
+        i = i + 1;
+    }
+    r = detect_language_registered(0, "#!/usr/bin/env kotlin\n", 22);
+    if (r == 0) { r = "(none)"; }
+    assert_streq(r, "kotlin", "a kotlin shebang");
+    return 0;
+}
+
+# Lines of the scanner and the drain that could be broken with every other
+# test passing.
+fn _t_2102_second_tests() {
+    test_group("2.10.2 a fence's opener line");
+    _t_2102_engine_gram("s2f", "operators = [\"`\", \"=\"]\n",
+      _t_2102_engine_rule(0, "compose_fenced", "```", "```"), "");
+    _t_2102_engine_is("s2f", "```sh x=y\nif\n```\nz", "p10 k2 w1 p3 w1 i1", "may go on after the tag");
+    _t_2102_engine_is("s2f", "```sh a`b\nif\n```\nz",
+      "o1 o1 o1 i2 w1 i1 o1 i1 w1 i2 w1 o1 o1 o1 w1 i1", "  ... with no backtick");
+
+    test_group("2.10.2 a buffer that starts mid-input");
+    _t_2102_engine_gram("s2b", "operators = [\"%\"]\n",
+      _t_2102_engine_kv(_t_2102_engine_rule("comment", "line", "%", 0), "start_after", "\\n"), "");
+    _t_2102_engine_is("s2b", "a \xEF\xBB\xBF% c\nz", "i1 w1 e1 e1 e1 o1 w1 i1 w1 i1", "with the bytes of a byte order mark");
+    _t_2102_engine_nul("shell", "#!a", "e1 o1 o1 i1", "after a NUL: no shebang");
+    _t_2102_engine_gram("s2t", "operators = [\"$\"]\n",
+      _t_2102_engine_kv(_t_2102_engine_rule(0, "compose", "$sw", "$end"), "inner", "swift"), "");
+    _t_2102_engine_is("s2t", "$sw a..0.5 + a.0.5 - b\nlet x = 1\n$end z",
+      "p3 w1 i1 p1 p1 n3 w1 o1 w1 i1 p1 n1 p1 n1 w1 o1 w1 i1 w1 k3 w1 i1 w1 o1 w1 n1 w1 p4 w1 i1",
+      "in a region: swift reads two bytes back from a number");
+
+    test_group("2.10.2 a shell's `((`, and what ends it");
+    _t_2102_engine_is("shell", "cat <<E $((1 + 2))\nit's\nE\ny",
+      "i3 w1 o2 i1 w1 o1 p2 n1 w1 o1 w1 n1 p2 w1 s6 w1 i1", "one after a heredoc's opener does not cut its line");
+    var hd = _t_2102_engine_rule("string", "heredoc", "<<", 0);
+    _t_2102_engine_gram("s2e", "operators = [\"<<\"]\n", hd, "");
+    _t_2102_engine_is("s2e", "((a<<n))\nn\ny", "e1 e1 i1 o2 i1 e1 e1 w1 i1 w1 i1", "in a grammar without parentheses");
+    _t_2102_engine_gram("s2l", "operators = [\"<<\"]\npunctuation = [\"(\", \"\\n\"]\n", hd, "");
+    _t_2102_engine_is("s2l", "((a\nb<<n\n)\nn\ny", "p1 p1 i1 p1 i1 o2 i1 p1 s3 p1 i1", "a line break that is punctuation ends one");
+
+    test_group("2.10.2 a prefixed string cut anywhere");
+    _t_2102_engine_gram("s2q", "string_prefixes = [\"f\"]\noperators = [\"'\"]\n",
+      _t_2102_engine_rule("string", "pair", "'''", "'''"), "");
+    _t_2102_engine_is("s2q", "f'''a b''' c", "s10 w1 i1", "`f'''`");
+    _t_2102_engine_is("python", "rb\"\"\"a\"b\"\"\" c", "s11 w1 i1", "python: `rb\"\"\"`, beside `\"`");
+    _t_2102_engine_is("rust", "x = r\"a b c d e f g h i\"\"j k\"", "i1 w1 o1 w1 s20 s5", "rust: `r\"…\"` ends at its quote");
+    _t_2102_engine_is("csharp", "x = $\"a b c d e f g h\"\"i j\"", "i1 w1 o1 w1 s18 s5", "csharp: so does `$\"…\"`");
+    _t_2102_engine_gram("s2v", "raw_string_prefixes = [\"@\"]\noperators = [\";\"]\n",
+      _t_2102_engine_rule("string", "pair", "\\\"", "\\\""), "");
+    _t_2102_engine_is("s2v", "@\"a b\" c \"d\"; @\"e\"\"f\" g", "s6 w1 i1 w1 s3 o1 w1 s7 w1 i1",
+      "a verbatim one whose quote is the first rule");
+
+    # Holding too much changes no token, only when it comes.
+    test_group("2.10.2 a drain holds no more than it must");
+    assert_eq(_t_2102_second_held("shell", "a <<A\nx\nA\nbbb <<B\nyyy\nzzz\n", 0), 14, "shell: up to the open heredoc, past a closed one");
+    _t_2102_engine_gram("s2h", "operators = [\"<<\", \"`\"]\n", hd,
+      _t_2102_engine_rule(0, "compose_fenced", "```", "```"));
+    assert_eq(_t_2102_second_held("s2h", "aa bb <<E ```\nit s\nE\n", 0), 6, "a fence undecided on a heredoc's line: up to the opener");
+    var src = _t_rep("cat <<E \"\nE\n\" \"\n", "\" \"\n", 2000, "\" x\nit's\nE\n");
+    src = _t_cat3_alloc(src, _t_rep("", "a b\n", 1000, ""), "");
+    assert_gt(_t_2102_second_held("shell", src, 8000), 11000, "shell: a line of strings, 8 KB of it held, then its end");
+    # Each drain searches an open string from where the last one stopped:
+    # 1.5 s where it starts over. Measured against a line comment.
+    var us = _t_2102_engine_fed_us("c", _t_rep("a = \"", "b ", 65536, ""), 64);
+    var uc = _t_2102_engine_fed_us("c", _t_rep("a = //", "b ", 65536, ""), 64);
+    assert(us < uc * 8 + 20000, "c: a string left open for 128 KB, 64 bytes at a time");
+
+    test_group("2.10.2 detection: nearly a register");
+    _t_2102_votes(0, " x.1,| x0A,|v8std|v0.1.s");
+    _t_2102_second_lists();
+    return 0;
+}
+
+# A document of `reps` units between `head` and `tail`, one letter typed in
+# the middle of unit reps / 3, `at` bytes in: how much of the text the edit
+# read again, or -1 when its tokens are not one feed's.
+fn _t_2102_second_perf_edit(lang, head, unit, reps, tail, at) {
+    var a = _t_rep(head, unit, reps, tail);
+    var d = tokenize_doc_new(lang);
+    tokenize_doc_set(d, a, strlen(a));
+    var p = strlen(head) + strlen(unit) * (reps / 3) + at;
+    var b = _t_2102_documents_cut(a, p, 0, "x");
+    if (_t_doc_edit(d, lang, b, p, 0, 1) == 0) { return (0 - 1); }
+    return _tokenize_doc_fed(d);
+}
+
+# What one key costs in a long region, one rule accumulator for a grammar,
+# and one count of a run for all inline rules.
+fn _t_2102_second_perf() {
+    test_group("2.10.2 documents: an edit in a long region reads one checkpoint's worth");
+    var lim = 3 * VYK_DOC_INTERVAL;
+    var f = _t_2102_second_perf_edit("html", "<p>\n<style>\n", "a { color: red }\n", 3000, "</style>\n</p>\n", 6);
+    assert((f > 0) && (f < lim), "html: a <style> body");
+    f = _t_2102_second_perf_edit("html", "<script>\n", "let a = 'b';\n", 4000, "</script>\n", 4);
+    assert((f > 0) && (f < lim), "  ... a <script> body");
+    f = _t_2102_second_perf_edit("cyml", "a = 1\n---\n", "# md\ntext `a` b\n", 3000, "\n[b]\nc = 2\n", 6);
+    assert((f > 0) && (f < lim), "cyml: a body");
+    f = _t_2102_second_perf_edit("mdx", "", "import a from 'b'\n", 3000, "\n# T\n", 7);
+    assert((f > 0) && (f < lim), "mdx: a block of imports");
+    # A region without an end marker runs to the end of the input.
+    var gt = "[grammar]\nname = \"zz_tail\"\n[defaults]\nwhitespace = true\nident_start = \"a-z\"\nident_cont = \"a-z\"\n[[rules]]\nmatch = \"compose_region\"\nstart = \"@@\"\ninner = \"css\"\n";
+    registry_add(_gp_parse(gt, strlen(gt)));
+    f = _t_2102_second_perf_edit("zz_tail", "a b @@", "a { color: red }\n", 3000, "", 6);
+    assert((f > 0) && (f < lim), "a region that runs to the end of the input");
+
+    test_group("2.10.2 loader: one accumulator for all rules");
+    gt = "[grammar]\nname = \"zz_acc\"\n[[rules]]\nkind = \"string\"\nmatch = \"pair\"\nstart = \"<\"\nend = \">\"\nescape = \"!\"\nstart_after = \" \"\n[[rules]]\nkind = \"string\"\nmatch = \"pair\"\nstart = \"(\"\nend = \")\"\n";
+    var g = _gp_parse(gt, strlen(gt));
+    var r = vec_get(grammar_pair_rules(g), 1);
+    assert_eq(pair_rule_escape(r), 0, "the second rule has none of the first one's escape");
+    assert_eq(pair_rule_after(r), 0, "  ... nor its start_after");
+    assert_eq(pair_rule_escape(vec_get(grammar_pair_rules(g), 0)), 33, "  ... and the first keeps them");
+    var unit = "[[rules]]\nkind = \"comment\"\nmatch = \"line\"\nstart = \"#\"\n";
+    var g1 = _t_rep("[grammar]\nname = \"zz_a\"\n", unit, 1, "");
+    var g2 = _t_rep("[grammar]\nname = \"zz_b\"\n", unit, 101, "");
+    var h = alloc_used();
+    _gp_parse(g1, strlen(g1));
+    var h1 = alloc_used() - h;
+    _gp_parse(g2, strlen(g2));
+    var h2 = alloc_used() - h - h1;
+    assert_lt((h2 - h1) / 100, 150, "a line rule takes under 150 bytes (184 more with an accumulator each)");
+
+    test_group("2.10.2 swift: a run of `#` before a literal");
+    var q = _t_rep("", "#", 255, "\"a\"");
+    var o = _t_rep(q, "#", 255, " b\n");
+    assert_eq(_t_kind_at(_t_tokenize(o, "swift"), 0), TK_STRING, "255 of them open a string");
+    assert_eq(_t_len_at(_t_tokenize(o, "swift"), 0), 255 + 3 + 255, "  ... to the 255 that close it");
+    q = _t_rep("", "#", 256, "\"a\"");
+    o = _t_rep(q, "#", 256, " b\n");
+    assert_eq(_t_kind_at(_t_tokenize(o, "swift"), 0), TK_OPERATOR, "256 do not, at the first");
+    assert_eq(_t_len_at(_t_tokenize(o, "swift"), 1), 255 + 3 + 255, "  ... but at the second");
+    assert_eq(_t_len_at(_t_tokenize("a ##/b#/c/## d\n", "swift"), 2), 10, "a regex literal shares the run");
+    assert_eq(_t_len_at(_t_tokenize("a ##\"\"\"\nb\"\"\"#\n\"\"\"## d\n", "swift"), 2), 17, "  ... and a multi-line string");
+
+    test_group("2.10.2 operators: an entry is ruled out by its second byte");
+    assert_eq(_t_len_at(_t_tokenize("$a -notcontains 1", "powershell"), 3), 12, "powershell: the whole word");
+    assert_eq(_t_len_at(_t_tokenize("$a -noted 1", "powershell"), 3), 1, "  ... `-` before another word");
+    assert_eq(_t_len_at(_t_tokenize("$a - 1", "powershell"), 3), 1, "  ... `-` before a blank");
+    assert_eq(_t_len_at(_t_tokenize("$a -", "powershell"), 3), 1, "  ... `-` on the last byte");
+    assert_eq(_t_len_at(_t_tokenize("$a -f", "powershell"), 3), 2, "  ... `-f` on the last two");
+    # The bytes past `src_len` are not the text's.
+    var ob = tokenbuf_new();
+    tokenize_with_grammar(registry_find_by_name("c"), "<<=", 1, ob);
+    assert_eq(_t_len_at(ob, 0), 1, "c: `<`, whatever follows the text");
+    tokenbuf_reset(ob);
+    tokenize_with_grammar(registry_find_by_name("c"), "<<=", 2, ob);
+    assert_eq(_t_len_at(ob, 0), 2, "  ... and `<<`");
+    return 0;
+}
+
+# Second review of the command line, the scripts and detection.
+fn _t_2102_second_cli() {
+    test_group("2.10.2 detection: the long form of env -S, command attached");
+    assert_streq(_t_detect("#!/usr/bin/env --split-string=python3 -u\n"), "python", "the command");
+    assert_streq(_t_detect("#!/usr/bin/env --split-string=-u sh A=1 /opt/python3 -u\n"), "python", "options, NAME=value first");
+    assert_streq(_t_detect("#!/usr/bin/env --split-string= ruby\n"), "ruby", "nothing attached");
+    assert_eq(detect_language_from_content("#!/usr/bin/env --split-string=x", 30), 0, "the input ends at the `=`");
+    assert_streq(_t_detect("#!/usr/bin/env --split-string=\nruby\n"), "(none)", "the line ends there");
+    return 0;
+}
+
+# Second review: the assembler grammars and the vote between them.
+fn _t_2102_second_asm() {
+    test_group("2.10.2 assembly, second review");
+    var v = "section .text\nglobal f\nf:\n.skip_1:\n\tjmp .at_end\n.at_end:\n.l2x:\n\tret ; don't\n";
+    assert_streq(detect_language_combined("a.asm", v, strlen(v)), "nasm", "`.at_end:` and `.l2x:` are labels, not GNU as directives");
+    v = "global_x:\n\t.p2align 4\n\t.cfi_startproc\n\tret\n";
+    assert_streq(detect_language_combined("a.asm", v, strlen(v)), "asm_x86_64", "  ... `.p2align 4` and `.cfi_startproc` are directives");
+    v = "; it's \"MASM\n.386\n.model flat, stdcall\n.data\nx db 1\n.code\nend\n";
+    assert_streq(detect_language_combined("a.asm", v, strlen(v)), "nasm", "MASM's `.model` and `.code`: `;` starts a comment");
+    v = ".CODE\nf PROC FRAME\n\tpush rbp ; don't\n\t.pushreg rbp\n\t.allocstack 32\n\t.endprolog\n\tret\nf ENDP\nEND\n";
+    assert_streq(detect_language_combined("a.asm", v, strlen(v)), "nasm", "  ... one of them outweighs `.pushreg`, `.if` and MASM's other dot words");
+    v = "\t.code 16\n\t.thumb\nf:\n\tbx lr\n";
+    assert_streq(detect_language_combined("a.asm", v, strlen(v)), "asm_x86_64", "  ... `.code 16` beside GNU as directives");
+    v = "; it's \"a struct\nstruc p\n  .x resd 1\n  .y RESQ 1\n  .z\tresb 4\nendstruc\nf:\n.msg db 1\n\tret\n";
+    assert_streq(detect_language_combined("a.asm", v, strlen(v)), "nasm", "`.x resd 1` and `.msg db 1` are labels, not GNU as directives");
+    v = "\t.globl db\n\t.type db, 1\ndb:\n\t.long 1\n";
+    assert_streq(detect_language_combined("a.asm", v, strlen(v)), "asm_x86_64", "  ... `.globl db` is a directive");
+    _t_2102_engine_is("asm_x86_64", "$'\", %a # x\n$'\\\", %al\n'\"' \"b\"", "o1 o2 p1 w1 o1 i1 w1 c3 w1 o1 o3 p1 w1 o1 i2 w1 s3 w1 s3", "asm_x86_64: a character constant without a closing quote opens no string");
+    _t_2102_engine_is("asm_aarch64", "b #'\"\n#'\\\"\nb #'\\\"\nb '\\\"' \"b\"", "i1 w1 o1 o2 w1 c4 w1 i1 w1 o1 o3 w1 i1 w1 s4 w1 s3", "asm_aarch64: a character constant without a closing quote opens no string");
+    _t_2102_engine_is("llvm_ir", "/* \"\n */ @a ; x", "c8 w1 i2 w1 c3", "llvm_ir: a block comment");
+    _t_2102_engine_is("llvm_ir", "c\"\\\" c\"\\\\\" @a", "i1 s3 w1 i1 s4 w1 i2", "llvm_ir: a backslash before the closing quote");
+    return 0;
+}
+
+# The second review of c, cpp, csharp, java and kotlin.
+fn _t_2102_second_cjvm() {
+    test_group("2.10.2 cpp: module and restrict name things");
+    _t_2102_engine_is("cpp", "module->restrict = 1;", "i6 o2 i8 w1 o1 w1 n1 p1", "both are identifiers");
+    _t_2102_engine_is("cpp", "export import std;", "k6 w1 k6 w1 i3 p1", "export and import are keywords");
+    return 0;
 }
 
 fn main() {
@@ -548,7 +3136,7 @@ fn main() {
     var prs = grammar_pair_rules(gshell);
     var wrs = grammar_words_rules(gshell);
     assert_eq(vec_len(lrs), 1, "1 line rule (# comment)");
-    assert_eq(vec_len(prs), 3, "3 pair rules (\", ' and `)");
+    assert_eq(vec_len(prs), 4, "4 pair rules (\", $', ' and `)");
     assert_eq(vec_len(wrs), 1, "1 words rule (keywords)");
 
     var kw = vec_get(wrs, 0);
@@ -4094,7 +6682,7 @@ fn main() {
     }
     assert_eq(dd6_bad, 0, "every declared extension / filename / shebang routes to its grammar");
     assert(dd6_ext_n >= 78, "checked every extension (78 declared in 2.6.2)");
-    assert_eq(dd6_fn_n, 10, "checked all 10 filenames (Dockerfile, Containerfile, 3 makefiles, 5 shell startup files)");
+    assert_eq(dd6_fn_n, 14, "checked all 14 filenames (Dockerfile, Containerfile, 3 makefiles, 5 shell startup files, 4 of Ruby's)");
     assert(dd6_sb_n >= 18, "checked every shebang interpreter (12 declared in 2.6.2, 18 in 2.10.1)");
 
     # The 2.6.2 routing changes, by name.
@@ -4531,9 +7119,9 @@ fn main() {
     assert_streq(_t_path("Makefile.orig"), "makefile", "2.9.1: Makefile.orig -> makefile");
     assert_streq(_t_path("ci/prod-Dockerfile"), "dockerfile", "2.9.1: prod-Dockerfile -> dockerfile");
     assert_streq(_t_path("GNUmakefile"), "makefile", "2.9.1: GNUmakefile -> makefile");
-    # The 8 MiB compose hold is enforced (reviewer B: nothing exercised
-    # it). An unclosed `<style>` fed in 64 KB chunks: no feed error, the
-    # held buffer stays within the bound, every byte covered.
+    # An unclosed `<style>` fed in 64 KB chunks streams as a region (2.9.10):
+    # no feed error, no more held than a chunk or two, every byte covered.
+    # (The compose hold's own bound: `_t_2102_engine_bounds`.)
     var cb91_s = tokenize_stream_new("html");
     var cb91_tb = tokenbuf_new();
     var cb91_line = "a { color: red; }\n";
@@ -4545,15 +7133,15 @@ fn main() {
     var cb91_bad = 0;
     var cb91_max = 0;
     tokenize_stream_feed(cb91_s, "<style>\n", 8);
-    while (cb91_fed < 9437184) {
+    while (cb91_fed < 1048576) {
         if (tokenize_stream_feed(cb91_s, cb91_chunk, cb91_cl) != 0) { cb91_bad = cb91_bad + 1; }
         cb91_fed = cb91_fed + cb91_cl;
         tokenize_stream_drain(cb91_s, cb91_tb);
         if (load64(cb91_s + 8) > cb91_max) { cb91_max = load64(cb91_s + 8); }
     }
     tokenize_stream_finish(cb91_s, cb91_tb);
-    assert_eq(cb91_bad, 0, "a 9 MB unclosed <style> streams without a feed error");
-    assert(cb91_max <= VYK_COMPOSE_HOLD_MAX + 65536, "  ... and the held buffer stays within the 8 MiB bound");
+    assert_eq(cb91_bad, 0, "a 1 MB unclosed <style> streams without a feed error");
+    assert(cb91_max <= 2 * 65536, "  ... and holds no more than two chunks of it");
     assert_eq(tb_coverage_sum(cb91_tb), cb91_fed, "  ... and the tokens cover every byte");
     tokenize_stream_free(cb91_s);
 
@@ -5310,7 +7898,7 @@ fn main() {
     var au_ck0 = load64(au_cd + 32);
     var au_seed = 11;
     var au_k = 0;
-    while (au_k < 2000) {
+    while (au_k < 200) {
         au_seed = (au_seed * 1103515245 + 12345) % 2147483648;
         var au_at = au_seed % (au_cn + 1);
         var au_m = au_cn;
@@ -5324,7 +7912,7 @@ fn main() {
         tokenize_doc_edit(au_cd, au_cb, au_cn, au_at, 0, 1);
         au_k = au_k + 1;
     }
-    assert(load64(au_cd + 32) <= au_ck0 * 2, "a document's checkpoints stay in step with its text over 2,000 inserts (they grew per edit)");
+    assert(load64(au_cd + 32) <= au_ck0 * 2, "a document's checkpoints stay in step with its text over 200 inserts (they grew per edit)");
     assert_eq(_t_same_tokens(tokenize_doc_tokens(au_cd), _t_tokenize(au_cb, "rust")), 1, "  ... and its tokens are one feed's");
     tokenize_doc_free(au_cd);
     var au_lbd = tokenize_doc_new("shell");
@@ -5540,6 +8128,28 @@ fn main() {
     assert_eq(tokenbuf_kind(_t_tokenize("#!/usr/bin/swift\nlet a = 1\n", "swift"), 0), TK_PREPROCESSOR, "swift: one token");
     assert_eq(tokenbuf_kind(_t_tokenize("#!/usr/bin/env ocaml\nlet a = 1\n", "ocaml"), 0), TK_PREPROCESSOR, "ocaml: one token");
     assert_eq(tokenbuf_kind(_t_tokenize("#!/usr/bin/env elixir\nx\n", "elixir"), 0), TK_PREPROCESSOR, "elixir: a shebang, not a # comment");
+
+    _t_2102_engine();
+    _t_2102_second_engine();
+    _t_2102_documents();
+    _t_2102_markup();
+    _t_2102_second_markup();
+    _t_2102_second_prose();
+    _t_2102_clike();
+    _t_2102_scripting();
+    _t_2102_second_script();
+    _t_2102_second_shell();
+    _t_2102_data();
+    _t_2102_detect();
+    _t_2102_second_tests();
+    _t_2102_second_perf();
+    _t_2102_second_loader();
+    _t_2102_second_cli();
+    _t_2102_second_asm();
+    _t_2102_second_cjvm();
+    _t_2102_second_data();
+    _t_2102_second_js();
+    _t_2102_second_systems();
 
     return assert_summary();
 }

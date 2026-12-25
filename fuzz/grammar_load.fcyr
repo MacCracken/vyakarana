@@ -9,8 +9,8 @@
 #   1. Empty / truncated / NUL-bombed CYML returns a non-null
 #      grammar handle (parser is forgiving — missing fields stay
 #      defaulted) or 0 (clean failure mode), never crashes.
-#   2. Embedded blobs round-trip: there are 49, and eight bundled
-#      paths parse to a grammar with a name.
+#   2. Embedded blobs round-trip: there are 49, and each parses to a
+#      grammar with its file's name.
 #   3. Pathological CYML shapes (deeply nested arrays, runaway
 #      strings, headers without bodies) don't blow stack or
 #      heap.
@@ -55,12 +55,10 @@ fn fuzz_main(data, n) {
         return 1;
     }
 
-    # Walk each known path and verify the grammar handle is
-    # non-zero, has a name, and registers via has_grammar.
-    var paths_buf = "grammars/shell.cyml\0grammars/rust.cyml\0grammars/python.cyml\0grammars/c.cyml\0grammars/html.cyml\0grammars/cyml.cyml\0grammars/asm_x86_64.cyml\0grammars/asm_aarch64.cyml\0";
-    var p = paths_buf;
-    var checks = 0;
-    while (load8(p) != 0) {
+    # Every blob, by its own path: it loads, and under the file's name.
+    var bi = 0;
+    while (bi < _grammar_blob_count()) {
+        var p = _grammar_blob_path(bi);
         var g = grammar_load(p);
         if (g == 0) {
             eprint("FAIL: blob round-trip null for ", 31);
@@ -69,16 +67,15 @@ fn fuzz_main(data, n) {
             return 1;
         }
         var name = grammar_name(g);
-        if (name == 0) {
-            eprint("FAIL: parsed grammar has null name\n", 35);
+        var same = 0;
+        if ((name != 0) && (strlen(p) == strlen(name) + 14)) { same = memeq(p + 9, name, strlen(name)); }
+        if (same == 0) {
+            eprint("FAIL: another name than the file's for ", 39);
+            eprint(p, strlen(p));
+            eprint("\n", 1);
             return 1;
         }
-        checks = checks + 1;
-        p = p + strlen(p) + 1;
-    }
-    if (checks != 8) {
-        eprint("FAIL: expected 8 round-trip checks\n", 35);
-        return 1;
+        bi = bi + 1;
     }
 
     # 2. Random printable-ASCII blobs through the parser. The CYML
@@ -163,7 +160,17 @@ fn fuzz_main(data, n) {
     return 0;
 }
 
-var _gl_probe = "fn main() { x = 'a' + '\\n'; s = \"t\\\"u\"; /* c */ // c\n# h\n\xc3\xa9 \xe6\xbc\xa2 \xff <style>a</style> ```rs\nlet y;\n``` 0x1F 3.14 $x ${y} `z` }\n";
+# The text every mutant tokenizes, joined on first use: too long for a line.
+var _gl_probe_buf = 0;
+fn _gl_probe() {
+    if (_gl_probe_buf != 0) { return _gl_probe_buf; }
+    var a = "fn main() { x = 'a' + '\\n'; s = \"t\\\"u\"; /* c */ // c\n# h\n\xc3\xa9 \xe6\xbc\xa2 \xff ";
+    var b = "<style>a</style> ```rs\nlet y;\n``` 0x1F 3.14 $x ${y} `z` }\n";
+    _gl_probe_buf = alloc(strlen(a) + strlen(b) + 1);
+    memcpy(_gl_probe_buf, a, strlen(a));
+    memcpy(_gl_probe_buf + strlen(a), b, strlen(b) + 1);
+    return _gl_probe_buf;
+}
 
 # Copy `blob` (n bytes) into `out` with line number `drop` removed.
 # Returns the new length.
@@ -196,7 +203,8 @@ fn _gl_mutate_bundled() {
     list_languages_into(names);
     var pathbuf = alloc(128);
     var out = alloc(40000);
-    var plen = strlen(_gl_probe);
+    var probe = _gl_probe();
+    var plen = strlen(probe);
     var ni = 0;
     var loaded = 0;
     var rejected = 0;
@@ -223,7 +231,7 @@ fn _gl_mutate_bundled() {
                 if (g != 0) {
                     loaded = loaded + 1;
                     var tb = tokenbuf_new();
-                    tokenize_with_grammar(g, _gl_probe, plen, tb);
+                    tokenize_with_grammar(g, probe, plen, tb);
                     var pos = 0;
                     var t = 0;
                     var bad = 0;

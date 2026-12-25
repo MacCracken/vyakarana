@@ -1,6 +1,6 @@
 # 0031 — `detect_language_registered`: routing by the registry's declarations
 
-- **Status:** Accepted
+- **Status:** Accepted (amended 2.10.2: `env` arguments and assignments)
 - **Date:** 2026-10-27
 - **Deciders:** 2.9.8 detection-for-consumers work (proposed) / user
   (accepted via the 2.9.8 roadmap entry)
@@ -48,8 +48,8 @@ register your grammars, then bootstrap, ADR 0034)*) and routes by declarations a
    its basename is `<name>.<letter…>` that is not a compression, patch or
    tool suffix (the compiled check's own helper).
 3. **Shebangs** — else, when `src` is given (non-zero), the interpreter
-   of a `#!` line — after `env` and its options, as the compiled sniff
-   reads it — that starts with a declared name (prefix-matched,
+   of a `#!` line — after `env`, its options with their arguments, and its
+   `NAME=value` words, as the compiled sniff reads it — that starts with a declared name (prefix-matched,
    ADR 0025), the longest one.
 
 Ties go to the **first registered** grammar, as `registry_find_by_name`

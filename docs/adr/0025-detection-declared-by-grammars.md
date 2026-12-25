@@ -1,6 +1,6 @@
 # 0025 — Grammars declare their detection routes; `detect.cyr` stays compiled
 
-- **Status:** Accepted
+- **Status:** Accepted (amended 2.10.2: `lock` files are not routed)
 - **Date:** 2026-10-20
 - **Deciders:** 2.6.2 detection work (proposed) / user (accepted via
   the pinned 2.6.2 roadmap entry, which asked for this decision)
@@ -76,7 +76,9 @@ What the declarations mean:
   — `gz bz2 xz zst lz lz4 lzma z br zip 7z tar tgz rej patch diff
   dockerignore cmake`. On one machine that changed 2 of 239 matching
   files, the man page and CMake's file below; the 237 others,
-  `Makefile.in.in` and `Makefile.orig` included, route as before.)*
+  `Makefile.in.in` and `Makefile.orig` included, route as before.
+  Editor leftovers `swp swo zwc` joined the list in 2.10.1, and `lock` in
+  2.10.2: `Gemfile.lock` is not Ruby.)*
 - `shebangs` — interpreter basenames, prefix-matched (`python3`,
   `bash5`). A grammar that lists any must have `shebang = true`, so
   the line it was detected by is one token. *(Amended 2.10.1: rust

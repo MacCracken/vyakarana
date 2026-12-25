@@ -90,7 +90,7 @@ fn print_help() {
     out_line("  1  tokenization produced an `error` token kind");
     out_line("  2  bad usage: unknown option, missing or invalid value, extra FILE");
     out_line("  3  I/O error: cannot read FILE (or it is over 1 MiB),");
-    out_line("     or cannot write output");
+    out_line("     cannot write output, or out of memory");
     out_line("  4  no grammar matched FILE");
     out_line("");
     out_line("Examples:");
@@ -151,9 +151,10 @@ fn print_list_languages() {
 # (U+0080..U+009F; xterm-class terminals act on them) or a stray
 # raw byte 0x80..0x9F (CSI 0x9B in 8-bit mode). A valid multi-byte
 # UTF-8 sequence is one safe unit, so continuation bytes in
-# 0x80..0x9F (`€` is E2 82 AC) are never mistaken for C1. Overlong
-# E0 / F0 forms are not treated as sequences, so an overlong C1
-# falls apart into stray bytes and is caught. 2.5.2 audit P1-1.
+# 0x80..0x9F (`€` is E2 82 AC) are never mistaken for C1. What a UTF-8
+# decoder refuses — an overlong E0 / F0 form, a surrogate (ED A0..), a
+# code point above U+10FFFF (F4 90..) — is no sequence here either: it
+# falls apart into stray bytes, and a C1 byte among them is caught.
 fn _tty_unit(src, n, p) {
     var b = load8(src + p);
     if (b < 128) {
@@ -186,87 +187,69 @@ fn _tty_unit(src, n, p) {
     var c1 = load8(src + p + 1);
     if ((b == 224) && (c1 < 160)) { return 2; }   # overlong 3-byte
     if ((b == 240) && (c1 < 144)) { return 2; }   # overlong 4-byte
+    if ((b == 237) && (c1 > 159)) { return 2; }   # a surrogate, U+D800..U+DFFF
+    if ((b == 244) && (c1 > 143)) { return 2; }   # above U+10FFFF
     if ((b == 194) && (c1 <= 159)) { return 5; }  # C1 control, 2 bytes
     return (need + 1) * 2;
 }
 
 var _tty_hex = "0123456789abcdef";
-var _tty_esc_buf = 0;
+var _tty_caret = "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_";   # `^` + this[cp] for a C0
 
 # Write the visible stand-in for an unsafe unit at `src + p` of
 # `len` bytes: caret notation for C0 / DEL (`^[`, `^M`, `^?`), and
-# `\xHH` (the code point) for a C1 control. One 4-byte buffer,
-# allocated once — the bump allocator never frees, and a file can
-# hold a million control bytes.
+# `\xHH` (the code point) for a C1 control.
 fn _tty_put_escape(src, p, len) {
     var b = load8(src + p);
     var cp = b;
     if (len == 2) { cp = load8(src + p + 1); }    # C2 xx → U+00xx
-    if (_tty_esc_buf == 0) { _tty_esc_buf = alloc(4); }
-    var out = _tty_esc_buf;
     if (cp < 32) {
-        store8(out, 94); store8(out + 1, cp + 64);
-        out_write(out, 2);
+        out_write("^", 1);
+        out_write(_tty_caret + cp, 1);
         return 0;
     }
     if (cp == 127) {
-        store8(out, 94); store8(out + 1, 63);
-        out_write(out, 2);
+        out_write("^?", 2);
         return 0;
     }
-    store8(out, 92); store8(out + 1, 120);
-    store8(out + 2, load8(_tty_hex + (cp >> 4)));
-    store8(out + 3, load8(_tty_hex + (cp & 15)));
-    out_write(out, 4);
+    out_write("\\x", 2);
+    out_write(_tty_hex + (cp >> 4), 1);
+    out_write(_tty_hex + (cp & 15), 1);
     return 0;
 }
 
-# Bytes of a unit that ran past the end of the previous token. The
-# next token must not re-judge them: a valid UTF-8 tail is written
-# unchanged (`_tty_carry_drop == 0`), and the tail of a C1 pair that
-# was already escaped is dropped (`== 1`). Reset per render.
+# Bytes at the start of the next token that a unit of this one has
+# already written, whole or as an escape: a token can end inside a UTF-8
+# character (each byte of one a grammar does not know is an error token).
+# The next token skips them. Reset per render.
 var _tty_carry = 0;
-var _tty_carry_drop = 0;
 
 # Write `src[s..s+l)` to the terminal, replacing every unsafe unit
 # (see `_tty_unit`) with a visible escape. Safe runs go out in one
-# `print`. `src_len` lets a UTF-8 sequence that straddles the token
-# end be validated against the bytes that follow.
+# `print`. A unit goes out whole with the token it starts in: the colour
+# codes between two tokens would cut a character into stray bytes.
+# `src_len` bounds the look at the bytes that follow the token.
 fn _tty_print_safe(src, src_len, s, l) {
     var end = s + l;
     var p = s;
-    var run = s;
     if (_tty_carry > 0) {
         var take = _tty_carry;
         if (take > l) { take = l; }
         p = p + take;
         _tty_carry = _tty_carry - take;
-        if (_tty_carry_drop == 1) { run = p; }
     }
+    var run = p;
     while (p < end) {
         var u = _tty_unit(src, src_len, p);
         var ulen = u >> 1;
         if ((u & 1) == 1) {
             if (p > run) { out_write(src + run, p - run); }
             _tty_put_escape(src, p, ulen);
-            # A `C2 9B` split across two tokens is escaped once, here;
-            # the next token must skip the `9B` it starts with.
-            if (p + ulen > end) {
-                _tty_carry = p + ulen - end;
-                _tty_carry_drop = 1;
-            }
-            p = p + ulen;
-            run = p;
+            run = p + ulen;
         }
-        if ((u & 1) == 0) {
-            if (p + ulen > end) {
-                _tty_carry = p + ulen - end;
-                _tty_carry_drop = 0;
-            }
-            p = p + ulen;
-        }
+        p = p + ulen;
     }
-    if (p > end) { p = end; }
+    if (p > end) { _tty_carry = p - end; }
     if (p > run) { out_write(src + run, p - run); }
     return 0;
 }
@@ -281,6 +264,7 @@ fn _tty_print_safe(src, src_len, s, l) {
 fn _sanitize_for_stderr(s) {
     var n = strlen(s);
     var out = alloc(n + 1);
+    if (out == 0) { return "?"; }              # out of memory: the message still goes out
     var i = 0;
     var o = 0;
     while (i < n) {
@@ -316,6 +300,7 @@ fn _sanitize_for_stderr(s) {
 #   - extra_arg_error(arg)              — second positional file
 #   - io_error(path) / stdin_error()    — the input could not be read
 #   - too_large_error(path)             — input over VYK_SRC_CAP
+#   - out_of_memory_error(path)         — no memory for the input or its tokens
 #   - no_grammar_error(path)            — extension/content didn't match
 # Each one tells the user *what* the problem is and *what* to do
 # next. The `try --help` reference is consistent across all.
@@ -421,6 +406,37 @@ fn too_large_error(path) {
     return 0;
 }
 
+# The input, or the tokens it makes, did not fit in memory. `path` is 0
+# before there is one.
+fn out_of_memory_error(path) {
+    var m1 = "vyk: out of memory";
+    eprint(m1, strlen(m1));
+    if (path != 0) {
+        eprint(": ", 2);
+        var safe = _sanitize_for_stderr(path);
+        eprint(safe, strlen(safe));
+    }
+    eprint("\n", 1);
+    return 0;
+}
+
+# 1 when the tokens in `tb` are the whole `n` bytes, in order. The library
+# drops a token it has no memory for (src/token.cyr) and cannot say so
+# from `finish`; a later one may still fit, so every token counts, not
+# the last alone.
+fn _tokens_cover(tb, n) {
+    var count = tokenbuf_count(tb);
+    var at = 0;
+    var i = 0;
+    while (i < count) {
+        if (tokenbuf_start(tb, i) != at) { return 0; }
+        at = at + tokenbuf_len(tb, i);
+        i = i + 1;
+    }
+    if (at != n) { return 0; }
+    return 1;
+}
+
 # Emit ANSI-themed source bytes per the chosen theme (see
 # src/theme.cyr). Walks the tokenbuf in order; for each token,
 # writes the theme's ANSI prefix (if non-empty), then the source
@@ -439,7 +455,6 @@ fn emit_themed(tb, src, src_len, theme) {
     var reset = theme_reset();
     var rlen = strlen(reset);
     _tty_carry = 0;
-    _tty_carry_drop = 0;
     while (i < count) {
         var k = tokenbuf_kind(tb, i);
         var s = tokenbuf_start(tb, i);
@@ -498,6 +513,9 @@ fn emit_ndjson(tb) {
 # Tokenize an already-read buffer. `buf` is a NUL-terminated cstr;
 # `n` is its length. Detection happens upstream so the same buffer
 # can be sniffed and tokenized without a second file read (1.11.2).
+# Nothing is written unless the tokens are the whole input: a run that
+# ran out of memory exits 3 with no output (`lang` has a grammar — the
+# caller checked — so no stream or no tokenbuf is memory too).
 fn tokenize_buf(buf, n, path, lang, handcoded, theme) {
     var tb = 0;
     if (handcoded == 1) {
@@ -510,14 +528,21 @@ fn tokenize_buf(buf, n, path, lang, handcoded, theme) {
         var s = tokenize_stream_new(lang);
         if (s != 0) {
             tb = tokenbuf_new();
-            tokenize_stream_feed(s, buf, n);
-            tokenize_stream_finish(s, tb);
+            if ((tb != 0) && (tokenize_stream_feed(s, buf, n) == VYK_OK)) {
+                tokenize_stream_finish(s, tb);
+            }
             tokenize_stream_free(s);
         }
     }
-    if (tb == 0) {
-        no_grammar_error(path);
-        return EXIT_NO_GRAMMAR;
+    var whole = 0;
+    if (tb != 0) { whole = _tokens_cover(tb, n); }
+    # Scratch of 1 KB or less that the library is refused (a fence's inner
+    # tokens, a heredoc's queue) changes tokens without a gap. The heap
+    # only grows: what it refused before, it refuses now.
+    if (alloc(4096) == 0) { whole = 0; }
+    if (whole == 0) {
+        out_of_memory_error(path);
+        return EXIT_IO;
     }
     var had_error = 0;
     if (theme >= 0) {
@@ -559,6 +584,10 @@ fn _read_stdin(buf, cap) {
 fn main() {
     alloc_init();
     args_init();
+    if (out_init() == 0) {
+        out_of_memory_error(0);
+        return EXIT_IO;
+    }
 
     var ac = argc();
     if (ac < 2) {
@@ -705,7 +734,7 @@ fn main() {
     # read.
     var buf = alloc(VYK_SRC_CAP);
     if (buf == 0) {
-        io_error(path);
+        out_of_memory_error(path);
         return EXIT_IO;
     }
     var n = 0;

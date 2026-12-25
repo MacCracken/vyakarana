@@ -1,6 +1,6 @@
 # 0034 — Reusing streams and tokenbufs; the registry's order is a contract
 
-- **Status:** Accepted
+- **Status:** Accepted (amended 2.10.2: no arena under vyakarana's calls)
 - **Date:** 2026-12-24
 - **Deciders:** owl 1.5.3 / 1.6.0 (asked, two issues of 2026-10-31) /
   user (accepted via the 2.10.1 work order)
@@ -9,9 +9,9 @@
   registry), [ADR 0033](0033-incremental-retokenization.md) (documents
   reuse their stream already), `src/tokenize.cyr`, `src/token.cyr`,
   `src/grammar.cyr`; the issues
-  [stream buffers never reclaimed](../development/issues/2026-10-31-vyakarana-stream-buffers-never-reclaimed.md)
+  [stream buffers never reclaimed](../development/issues/archived/2026-10-31-vyakarana-stream-buffers-never-reclaimed.md)
   and
-  [public API for owl's private uses](../development/issues/2026-10-31-vyakarana-public-api-for-owl-private-uses.md)
+  [public API for owl's private uses](../development/issues/archived/2026-10-31-vyakarana-public-api-for-owl-private-uses.md)
 
 ## Context
 
@@ -70,7 +70,12 @@ file did not load.
 
 - 60 streams of that file: 104,073,888 bytes of heap with a new stream
   each, 3,279,704 with one stream reset between them — all of it taken by
-  the first (tests: 0 bytes after it).
+  the first (tests: 0 bytes after it). *(Amended 2.10.2: a stream that is
+  fed once and finished now writes its tokens straight into the caller's
+  tokenbuf, not through a second one, so a new stream costs about 10
+  times its input, not 18. And the first input's buffers serve a later one
+  with no more bytes and no more tokens: a smaller file with more tokens
+  still grows the token buffers.)*
 - owl can drop its last private symbol, and a change that broke its
   overlay fails this project's tests before it reaches owl.
 
@@ -78,8 +83,14 @@ file did not load.
 
 - Nothing changes for a consumer until it calls the reset:
   `tokenize_stream_free` still gives nothing back, and says so.
-- A reused stream keeps the buffers of its largest input. To let that go,
-  make a new stream in an arena and drop the arena.
+- A reused stream keeps the buffers of its largest input. *(Amended
+  2.10.2. This said to let them go by making a stream in an arena and
+  dropping the arena. That is unsafe: the scanner's scratch buffers and
+  the grammar registry belong to the process, not to a stream, and are
+  allocated — or grown — by whichever call first needs them. If that call
+  ran inside the arena, the next one after the arena is dropped reads
+  freed memory; html, shell and markdown crash. Do not reset or free an
+  arena that was pushed while any vyakarana function ran.)*
 - A new stream field must be reset too. `fuzz/chunk_invariance.fcyr` runs
   every shape at every split offset on one stream reset out of the state
   the last one left; the tests check that a reset stream's first drain
@@ -87,5 +98,6 @@ file did not load.
 
 ### When to revisit
 
-- A consumer that must drop a large stream's memory without an arena.
+- A consumer that must drop a large stream's memory: the scratch buffers
+  would have to be allocated outside whatever arena is pushed.
 - The default allocator learning to free.

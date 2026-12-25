@@ -1,6 +1,6 @@
 # ADR 0013 — Grammar composition rule
 
-- **Status:** Accepted — an unclosed body's reading amended by [ADR 0032](0032-resumable-compose-regions.md) (2.9.10)
+- **Status:** Accepted — an unclosed body's reading amended by [ADR 0032](0032-resumable-compose-regions.md) (2.9.10); html's tags with a `type` added in 2.10.2
 - **Date:** 2026-05-08
 - **Deciders:** 1.11.1 grammar-composition work / user (accepted)
 - **Relates to:** [ADR 0005](0005-m2-rule-type-scope.md)
@@ -179,6 +179,15 @@ three deep at most: cyml → markdown → html → css.)*
   bypasses the literal-prefix match. Future ADR could allow
   `start = "<style"` (no closing `>`) with an "anything
   through `>`" zone. Tracked for a 1.11.x or 1.12.x cut.
+  *(Amended 2.10.2: html has a rule for each of the exact tags real pages
+  use — `<script type="text/javascript">`, `<script type="module">`,
+  `<style type="text/css">`, each also in single quotes. In 30,577
+  local pages they are 11,650 tags on 8,146 pages, every one closed by its
+  own end marker. The attribute is part of the marker's one
+  token. Any other attribute still leaves the body to html. The price is a
+  marker window of 31 bytes for html, where it was 8: a stream fed 1 to 16
+  bytes at a time scans that much again at each drain, which costs what
+  2.10.1 cost, give or take a fifth, and nothing from 64 bytes on.)*
 - **Shifted-offset writes.** If allocating one inner tokenbuf
   per compose match becomes a hot path (markdown with
   hundreds of fences), introduce

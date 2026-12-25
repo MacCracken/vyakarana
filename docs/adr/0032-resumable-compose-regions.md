@@ -86,7 +86,11 @@ after its `---` until finish. Two things kept it that way:
    unused — and the record is 296 bytes. The search is for the end
    marker anywhere (`compose`, `compose_region` with `end_before`), for
    a line break a blank line follows (kind 5, `end_blank`), or none
-   (kind 4, a body to the end of the input).)*
+   (kind 4, a body to the end of the input). 2.10.2: both are in use
+   again: +248 is the byte before the region's body, which the outer
+   grammar looks back at after a one-byte body, and +264, for kind 5, how
+   far a run of blanks that may be the ending line has been read, so that a
+   long one is read once.)*
 
    The body's first scan starts as a file start (no look-behind; a
    shebang counts), as a single feed's nested scan of the body does,
@@ -145,7 +149,7 @@ after its `---` until finish. Two things kept it that way:
 - The drain is now `_stream_drain_g` — grammar, scan limit and finish
   as parameters — under a region driver; the stream record is 280 bytes
   (internal). *(Amended 2.10.0: 296 since 2.9.12; the fence fields,
-  +248 and +264, are unused.)*
+  +248 and +264, were unused until 2.10.2 took them for other things.)*
 - A region open inside an open region still holds.
 
 ### When to revisit
@@ -155,4 +159,6 @@ after its `---` until finish. Two things kept it that way:
   level's end marker searched, the shortest limit applied.
 - Fences open the way CommonMark opens them — at a line start, inside
   containers it tracks: then an unclosed fence can run to the end again
-  and stream (amendment to point 1).
+  and stream (amendment to point 1). *(2.10.2 took a step: an opener's
+  info string holds no backtick, and it follows a line break, a blank or
+  `>` — ADR 0016. A "```" after a blank in running text still opens one.)*

@@ -1,0 +1,200 @@
+# vyakarana — a slice of a larger buffer (2.10.2)
+#
+# Tokens are a function of src[0, src_len) alone: `tokenize_with_grammar`
+# takes a pointer and a length, and a caller's bytes go on after the
+# length, or end there. A stream never shows a read past it — the drain
+# NUL-terminates its buffer, and a NUL matches nothing — so through 2.10.1
+# six of the scanner's bounds checks could go with every gate green.
+#
+# Every corpus is cut into windows that end at every one of its offsets, a
+# few bytes long and a few dozen, plus each prefix of its first bytes.
+# Each window is scanned twice, against an unreadable page:
+#
+#   - right after one, with the corpus's own next bytes behind it: a read
+#     before src[0] faults;
+#   - right before one: a read of src[src_len] faults.
+#
+# The two must give the same tokens, and tile the window. The scans run in
+# a child process, so a fault is reported with the window it happened in.
+
+include "src/token.cyr"
+include "src/grammar.cyr"
+include "src/tokenize.cyr"
+include "src/detect.cyr"
+
+var SL_CAP = 1048576;
+var SL_PAGE = 4096;
+var SL_WIN = 64;        # the longest window, below SL_PAGE
+var _sl_mem = 0;        # three pages: unreadable, a window's, unreadable
+var _sl_at = 0;         # shared with the parent: 0 offset, 8 length, 16 windows, 64 name
+var _sl_a = 0;
+var _sl_b = 0;
+
+fn _sl_fail(what) {
+    eprint("FAIL: ", 6);
+    eprint(what, strlen(what));
+    eprint(": ", 2);
+    eprint(_sl_at + 64, strlen(_sl_at + 64));
+    eprint(" at ", 4);
+    fmt_int_fd(2, load64(_sl_at));
+    eprint(" length ", 8);
+    fmt_int_fd(2, load64(_sl_at + 8));
+    eprint("\n", 1);
+    return 1;
+}
+
+# What the next failure is about: a path of tests/corpus/, or a grammar.
+fn _sl_name(s) {
+    memcpy(_sl_at + 64, s, strlen(s) + 1);
+    return 0;
+}
+
+# 1 if the tokens of `tb` tile n bytes.
+fn _sl_tiles(tb, n) {
+    var pos = 0;
+    var t = 0;
+    while (t < tokenbuf_count(tb)) {
+        if ((tokenbuf_start(tb, t) != pos) || (tokenbuf_len(tb, t) <= 0)) { return 0; }
+        pos = pos + tokenbuf_len(tb, t);
+        t = t + 1;
+    }
+    if (pos != n) { return 0; }
+    return 1;
+}
+
+# The window src[at, at + n) of a text of `len` bytes, both ways.
+fn _sl_window(g, src, len, at, n) {
+    store64(_sl_at, at);
+    store64(_sl_at + 8, n);
+    store64(_sl_at + 16, load64(_sl_at + 16) + 1);
+    var tail = 24;
+    if (tail > len - at - n) { tail = len - at - n; }
+    var p = _sl_mem + SL_PAGE;
+    memcpy(p, src + at, n + tail);
+    tokenbuf_reset(_sl_a);
+    tokenize_with_grammar(g, p, n, _sl_a);
+    p = _sl_mem + 2 * SL_PAGE - n;
+    memcpy(p, src + at, n);
+    tokenbuf_reset(_sl_b);
+    tokenize_with_grammar(g, p, n, _sl_b);
+    if (_sl_tiles(_sl_a, n) == 0) { return _sl_fail("tokens do not tile the window"); }
+    var c = tokenbuf_count(_sl_a);
+    if ((c != tokenbuf_count(_sl_b)) || (memeq(load64(_sl_a), load64(_sl_b), c * TOKEN_SIZE) == 0)) {
+        return _sl_fail("tokens depend on the bytes after the window");
+    }
+    return 0;
+}
+
+fn _sl_file(g, src, len) {
+    var e = 1;
+    while (e <= len) {
+        if (e <= SL_WIN) {
+            if (_sl_window(g, src, len, 0, e) != 0) { return 1; }
+        }
+        var n = 1 + e % 5;
+        if (n > e) { n = e; }
+        if (_sl_window(g, src, len, e - n, n) != 0) { return 1; }
+        n = 6 + e % 23;
+        if (n > e) { n = e; }
+        if (_sl_window(g, src, len, e - n, n) != 0) { return 1; }
+        e = e + 1;
+    }
+    return 0;
+}
+
+# What no corpus has: every prefix of a short text.
+fn _sl_text(lang, text) {
+    _sl_name(text);
+    var len = strlen(text);
+    var e = 1;
+    while (e <= len) {
+        if (_sl_window(registry_find_by_name(lang), text, len, 0, e) != 0) { return 1; }
+        e = e + 1;
+    }
+    return 0;
+}
+
+# Every corpus through the grammar detection gives it. Every registered
+# grammar must have had one.
+fn _sl_main() {
+    if (_sl_text("rust", "'\xc3\xa9'") != 0) { return 1; }
+    if (_sl_text("rust", "'\xe6\xbc\xa2'") != 0) { return 1; }
+    if (_sl_text("rust", "'\xf0\x9f\x98\x80'") != 0) { return 1; }
+    if (_sl_text("rust", "'\\u{10FFFF}'") != 0) { return 1; }
+    if (_sl_text("rust", "#! \t[a]") != 0) { return 1; }
+    if (_sl_text("shell", "\xef\xbb\xbf#!/bin/sh\n") != 0) { return 1; }
+    if (_sl_text("toml", "1979-05-27T07:32:00.999-07:00 07:32:00.5") != 0) { return 1; }
+    if (_sl_text("csharp", "@\"a\"\"b\"\"\" $@\"\"\"\"") != 0) { return 1; }
+    if (_sl_text("shell", "c <<\"E\\\"F\" <<'A B' <<-\\C\nx\nE\"F\ny\nA B\nz\n\tC\r\n") != 0) { return 1; }
+    if (_sl_text("shell", "$((1<<n)) ((a <<b\n") != 0) { return 1; }
+    if (_sl_text("ruby", "x <<~E, <<'F G', <<-H\n a\n  E\nb\nF G\n\tH\r\ny") != 0) { return 1; }
+    if (_sl_text("php", "<<<'N'\nb\n N;\n<<<\"M\"\nM") != 0) { return 1; }
+    if (_sl_text("cpp", "R\"ab(x)ab\" u8R\"(y)\" L'\\n'") != 0) { return 1; }
+    if (_sl_text("lua", "--[==[ a ]=] ]==] [[b]]") != 0) { return 1; }
+    if (_sl_text("markdown", "```py\nx\n  ```\n```c") != 0) { return 1; }
+    if (_sl_text("cyml", "---\nx\n[[a]]\n") != 0) { return 1; }
+    if (_sl_text("mdx", "import a\n \t\nb") != 0) { return 1; }
+    if (_sl_text("html", "<style>a{}</style>") != 0) { return 1; }
+    var langs = vec_new();
+    list_languages_into(langs);
+    var seen = alloc(vec_len(langs) * 8);
+    memset(seen, 0, vec_len(langs) * 8);
+    var files = dir_list_full(str_from("tests/corpus"));
+    var src = alloc(SL_CAP);
+    var f = 0;
+    while (f < vec_len(files)) {
+        var path = str_data(vec_get(files, f));
+        _sl_name(path);
+        var len = file_read_all(path, src, SL_CAP - 1);
+        var lang = 0;
+        if (len > 0) { lang = detect_language_combined(path, src, len); }
+        if (lang == 0) { return _sl_fail("cannot read, or no grammar"); }
+        var k = 0;
+        while (k < vec_len(langs)) {
+            if (streq(vec_get(langs, k), lang) == 1) { store64(seen + k * 8, 1); }
+            k = k + 1;
+        }
+        if (_sl_file(registry_find_by_name(lang), src, len) != 0) { return 1; }
+        f = f + 1;
+    }
+    var j = 0;
+    while (j < vec_len(langs)) {
+        if (load64(seen + j * 8) == 0) {
+            _sl_name(vec_get(langs, j));
+            return _sl_fail("a grammar with no corpus");
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn _harness_main() {
+    # Three unreadable pages, the middle one then mapped over (MAP_FIXED)
+    # readable and writable; and a page shared with the child.
+    _sl_mem = syscall(SYS_MMAP, 0, 3 * SL_PAGE, 0, 0x22, (0 - 1), 0);
+    _sl_at = syscall(SYS_MMAP, 0, SL_PAGE, 3, 0x21, (0 - 1), 0);
+    if ((_sl_mem <= 0) || (_sl_at <= 0)) { return 1; }
+    var mid = syscall(SYS_MMAP, _sl_mem + SL_PAGE, SL_PAGE, 3, 0x32, (0 - 1), 0);
+    if (mid != _sl_mem + SL_PAGE) { return 1; }
+    bootstrap_grammars();
+    _sl_a = tokenbuf_new();
+    _sl_b = tokenbuf_new();
+    var pid = sys_fork();
+    if (pid < 0) { return 1; }
+    if (pid == 0) { syscall(60, _sl_main()); }
+    var st = alloc(8);
+    sys_waitpid(pid, st, 0);
+    if (load32(st) != 0) {
+        # Killed by a signal: the low seven bits. (Exit 1 has reported itself.)
+        if ((load32(st) & 127) != 0) { _sl_fail("a read outside the window (or a crash)"); }
+        eprint("slice fuzz: FAIL\n", 17);
+        return 1;
+    }
+    print("slice fuzz: OK (", 16);
+    fmt_int(load64(_sl_at + 16));
+    print(" windows, each against an unreadable page on both sides)\n", 57);
+    return 0;
+}
+
+var _ec = _harness_main();
+syscall(60, _ec);

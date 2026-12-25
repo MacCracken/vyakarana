@@ -21,11 +21,24 @@
 # compiler's overload-dispatch targets (CLAUDE.md §Cyrius dialect
 # gotchas).
 
+# `out_init` makes the one buffer before anything is written, so a run
+# without the memory for it stops there and no later write can fail for
+# lack of memory: a number that could not be formatted would leave a
+# record with a hole in it.
+
 var OUT_CAP = 65536;
 var _out_buf = 0;
 var _out_len = 0;
 var _out_failed = 0;
-var _out_num_buf = 0;
+var _out_num_buf = 0;    # out_num's 24 digit bytes, at the buffer's end
+
+# Make the buffer. Returns 0 when there is no memory for it.
+fn out_init() {
+    _out_buf = alloc(OUT_CAP + 24);
+    if (_out_buf == 0) { return 0; }
+    _out_num_buf = _out_buf + OUT_CAP;
+    return 1;
+}
 
 # Write `buf[0..n)` to fd 1 completely, or latch `_out_failed`.
 fn _out_raw(buf, n) {
@@ -53,14 +66,6 @@ fn out_flush() {
 fn out_write(p, n) {
     if (_out_failed == 1) { return 0; }
     if (n <= 0) { return 0; }
-    if (_out_buf == 0) {
-        _out_buf = alloc(OUT_CAP);
-        # No buffer (out of memory): write through unbuffered.
-        if (_out_buf == 0) {
-            _out_raw(p, n);
-            return 0;
-        }
-    }
     if (_out_len + n > OUT_CAP) { out_flush(); }
     if (n >= OUT_CAP) {
         _out_raw(p, n);
@@ -80,10 +85,6 @@ fn out_line(s) {
 # Decimal `v` (any i64, i64::MIN included — digits are taken from the
 # negative value, as lib/fmt.cyr's fmt_int does).
 fn out_num(v) {
-    if (_out_num_buf == 0) {
-        _out_num_buf = alloc(24);
-        if (_out_num_buf == 0) { return 0; }
-    }
     var b = _out_num_buf;
     var bi = 23;
     var neg = 0;

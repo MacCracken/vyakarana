@@ -1,6 +1,6 @@
 # 0027 — String prefixes, identifier lead bytes, next-byte line rules
 
-- **Status:** Accepted
+- **Status:** Accepted (amended 2.10.2: C# raw strings, which quotes double, cyrius words)
 - **Date:** 2026-10-20
 - **Deciders:** 2.7.1 grammar-polish work (proposed) / user (accepted
   via the pinned 2.7.1 roadmap entry)
@@ -63,8 +63,9 @@ new rule type, no new token kind:
   in the class. At the end of input there is no next byte:
   `followed_by` fails, `not_followed_by` holds. Opted in: php's `#`
   comment (`not_followed_by = "["`, `#[` becomes punctuation), and
-  cyrius's seventeen directive / attribute words — every line-start
-  `#word` in the toolchain and the local Cyrius sources: `#ifdef`,
+  cyrius's seventeen directive / attribute words *(23 since 2.10.2, below)*
+  — every line-start `#word` in the toolchain and the local Cyrius
+  sources: `#ifdef`,
   `#ifndef`, `#endif`, `#else`, `#if`, `#define`, `#derive`,
   `#must_use`, `#inline`, `#host_only` … — each a `preprocessor` line
   rule with `start_after = " \t\n\r"` (most are indented) and
@@ -134,8 +135,19 @@ path, with escapes off. Opted in: csharp — `$"…"` plain, `@"…"`,
 `$@"…"`, `@$"…"` raw (a verbatim `@"C:\"` ends at its quote). A doubled
 quote inside a verbatim string (`@"a""b"`) comes back as adjacent string
 tokens, as SQL's `''` does; C# 11 raw strings (`"""…"""`) are not
-declared. *(Amended 2.9.12: the second token was an ordinary string,
+declared *(2.10.2: one whose three quotes end their line is, `$` and `$$`
+included)*. *(Amended 2.9.12: the second token was an ordinary string,
 escapes on, so `@"""C:\dir\"""` ran on to the end — "all string" did not
 hold (the 2.9.12 audit, reviewer A). A raw symbol-prefixed string now
 goes on past each doubled quote, raw, as C# reads it; a stream holds one
 whose close is its buffer's last byte for the next byte.)*
+
+*(Amended 2.10.2. Only a plain `"…"` pair doubles its quote: with another
+marker — a grammar whose strings are `""…""` — the scanner and the drain
+each had their own idea of where such a string went on, and disagreed by
+chunk. C# 11 raw strings are read in their usual form, three quotes that
+end the opener's line, with `$` or `$$` before them; one on a single line,
+or opened by four quotes, still splits. And cyrius's directive list is the
+compiler's own at 6.7.24, 23 words: `#assert`, `#regalloc`, `#alloc`,
+`#bounds`, `#pe_import`, `#ref` and `#endplat` joined, and `#elseif` went —
+the compiler reads that line as a comment.)*

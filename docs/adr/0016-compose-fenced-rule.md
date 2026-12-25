@@ -1,6 +1,6 @@
 # 0016 — `match = "compose_fenced"` rule type for markdown fences
 
-- **Status:** Accepted — an unclosed fence's reading amended by [ADR 0032](0032-resumable-compose-regions.md) (2.9.10), reverted in 2.9.12
+- **Status:** Accepted — an unclosed fence's reading amended by [ADR 0032](0032-resumable-compose-regions.md) (2.9.10), reverted in 2.9.12; where a fence opens amended in 2.10.2
 - **Date:** 2026-05-08
 - **Deciders:** RM (1.13.2 cut)
 - **Relates to:** [ADR 0013](0013-grammar-composition-rule.md)
@@ -190,6 +190,7 @@ watermark at +16 / +24 since 2.5.2, and `end_indent` at +32 since
   backticks, with the close needing ≥ as many as the open.
   Out of scope; today's matcher uses the exact literal. A
   consumer with nested-backtick markdown (rare) would need this.
+  *(2.10.2: four and five, below.)*
 - **Indented code blocks.** Markdown also recognizes
   4-space-indented code as a code block. Different recognizer
   shape; no language tag; not in scope for this ADR.
@@ -201,3 +202,29 @@ watermark at +16 / +24 since 2.5.2, and `end_indent` at +32 since
   org-mode have similar source-block constructs. If those
   grammars land in vyakarana, they'll add their own
   `compose_fenced` rules with different start/end markers.
+
+## Amendment — where a fence opens (2.10.2)
+
+The start marker opened a fence wherever it stood. Prose about fences
+quotes them, and each such "```" took the next real fence's opener as its
+own closer: from there on code was prose and prose was code, with few
+error tokens to show it. Two conditions now apply:
+
+- **After a backtick marker, the info string holds no backtick.** A line
+  such as `` ``` x ``` `` is a code span (CommonMark 4.5, which restricts
+  backtick fences alone). Any other marker's info line stays free text.
+- **`start_after`** ([ADR 0022](0022-line-rule-start-after.md)) is valid on
+  the rule. markdown and mdx set it to the line break, blank, tab and `>`,
+  so a quoted "```" or one after a word opens nothing. It sees one byte
+  back, not the line: a "```" after a blank in running text still opens a
+  fence when a later line closes it.
+
+Fences of four and five backticks, which show a three-backtick fence, have
+a rule each in markdown and mdx: at column 0, closed by a run of as many.
+Through 2.10.1 the three-backtick rule read most of them by accident (42 of
+50 real ones; 50 now), and the conditions above would have ended that. Six
+or more, and long fences in a list or a quotation, are not recognised.
+
+Against micromark over 1,495 files with 165,429 code spans, together with
+the grammars' new inline rule: spans missed 14,025 → 524, prose inside a
+wrong string 1,160,036 → 10,349 bytes.

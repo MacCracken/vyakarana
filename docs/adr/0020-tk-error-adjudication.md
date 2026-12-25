@@ -1,6 +1,6 @@
 # 0020 — When `TK_ERROR` is correct and when it is a grammar hole
 
-- **Status:** Accepted
+- **Status:** Accepted (amended 2.10.2: four "correct" errors were holes)
 - **Date:** 2026-07-31
 - **Deciders:** proposed and accepted during the 2.3.2 error-hole audit
 - **Relates to:** [ADR 0005](0005-m2-rule-type-scope.md) (rule-type
@@ -93,7 +93,15 @@ every byte they reject really is invalid in those languages.
 edited only for `unicode_ident`. `markdown` was fixed separately
 in 2.3.1. Negative probes in `tests/vyakarana.tcyr` assert these
 still error, so a later "just add every byte" change cannot
-quietly pass the gates.
+quietly pass the gates. *(Amended 2.10.2: not true, or no longer, of
+four. Cyrius gained `?` (return the error) and `@unsafe`; a protobuf
+option body may name a type by URL, `[type.googleapis.com/pkg.M]`, with a
+`/`; and a Terraform heredoc's body may hold any byte, which is one string
+now. 6,000 real `.cyr` files: 174 error tokens → 1. And lua has `!=`, `&&`,
+`||`, `!`, `?`, `:` and compound assignments such as `+=`: no Lua accepts
+them, but LuaJIT 2.1 does, and ten files it ships had 154 error tokens. This
+overturns the 2.9.x and 2.9.12 audits, which kept them as invalid. `$` and
+the backtick still err. `c` and `json` stand.)*
 
 ## Consequences
 

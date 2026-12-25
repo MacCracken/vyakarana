@@ -24,15 +24,15 @@ caller's buffer, fast and without surprises.
 cyrius deps
 sh scripts/embed-grammars.sh
 cyrius build src/main.cyr build/vyk
-sh scripts/lint-fmt.sh                 # lint + fmt --check, src/ + scripts/audit/
+sh scripts/lint-fmt.sh                 # lint + fmt --check (src/, scripts/audit/, fuzz/, tests/bcyr/); sh -n of every script
 cyrius test tests/vyakarana.tcyr
 sh scripts/smoke.sh build/vyk
 sh scripts/check-size.sh               # shipped (DCE) binary's size, reported
 cyrius build scripts/audit/harness.cyr build/vyk-audit \
-    && build/vyk-audit auto tests/corpus/openqasm.qasm every \
-    && for f in scripts/audit/*.sh scripts/bench-paired.sh; do sh -n "$f"; done
+    && build/vyk-audit auto tests/corpus/openqasm.qasm every
 cyrius fuzz                            # the fuzz/*.fcyr harnesses
 cyrius distlib --check                 # dist/vyakarana.cyr current; exit 1 if stale
+cyrius distlib                         # ... and it compiles, which --check does not see
 ```
 
 These are CI's steps (`.github/workflows/ci.yml`), in CI's order, so
@@ -81,11 +81,13 @@ local and CI are compiling different snapshots.
 
 **Lint + fmt are mandatory pre-release.** CI runs them; failing
 either blocks the tag. The wrapper at `scripts/lint-fmt.sh`
-iterates every `src/*.cyr`, `src/grammars/*.cyr` and
-`scripts/audit/*.cyr` (skipping
+iterates every `src/*.cyr`, `src/grammars/*.cyr`,
+`scripts/audit/*.cyr`, `fuzz/*.fcyr` and `tests/bcyr/*.bcyr` (skipping
 `src/grammar_blobs.cyr` — generated, long string-literal lines
-are intentional). One stop for both checks; non-zero exit on any
-warning or formatting drift.
+are intentional), and checks the syntax of every script with `sh -n`.
+Non-zero exit on any warning, formatting drift or syntax error. It
+leaves `tests/vyakarana.tcyr` out: `cyrius fmt` on it rewrites old lines
+all through the file, in place.
 
 `scripts/embed-grammars.sh` regenerates `src/grammar_blobs.cyr`
 (gitignored — every fresh checkout needs this step before the
@@ -115,7 +117,8 @@ For every non-trivial change:
    regenerates `src/version_str.cyr` and adds the CHANGELOG header;
    `cyrius.cyml` reads `VERSION`; the `.TH` line of `docs/man/vyk.1`
    and `dist/vyakarana.cyr` (`cyrius distlib`) are by hand. All of them
-   agree (state.md's Version line names them).
+   agree (state.md's Version line names them); `scripts/smoke.sh` fails
+   when one does not.
 8. Return to step 1.
 
 ## Hardening step (before starting a new milestone or feature batch)
@@ -189,9 +192,8 @@ Run a closeout pass before the user cuts `0.Y.0` or `1.0.0`:
    zero error kinds and the coverage invariant holds.
 3. **Lint + fmt — `sh scripts/lint-fmt.sh` exits 0.** Both
    `cyrius lint` (zero warnings) and `cyrius fmt --check` (no
-   drift) across every hand-edited `src/*.cyr`,
-   `src/grammars/*.cyr` and `scripts/audit/*.cyr`. CI gates the
-   same; failing either blocks the tag.
+   drift) across every hand-edited file it covers (§Gates). CI gates
+   the same; failing either blocks the tag.
 4. Dead-code audit — check for unused functions with the
    compiler's "dead:" output; remove anything stale.
 5. Stale comment sweep — grep for old version refs, outdated
@@ -204,7 +206,8 @@ Run a closeout pass before the user cuts `0.Y.0` or `1.0.0`:
    scripts/embed-grammars.sh && cyrius build src/main.cyr build/vyk`
    passes from scratch (a bare `cyrius build` writes `./vyk`).
 8. Downstream check — `owl` (and any other consumer that has
-   picked up `[deps.vyakarana]`) still builds against the new tag.
+   picked up `[deps.vyakarana]`) still builds against the new tag, with
+   the toolchain it pins: `sh scripts/audit/old-toolchains.sh`.
 
 ## Cyrius dialect gotchas
 

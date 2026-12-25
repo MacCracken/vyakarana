@@ -26,7 +26,30 @@ if [ -z "$1" ]; then
 fi
 
 NEW="$1"
-OLD=$(cat VERSION | tr -d '[:space:]')
+OLD=$(tr -d '[:space:]' < VERSION)
+
+# Refuse before anything is written. The string goes into VERSION, a
+# Cyrius string literal and a CHANGELOG header, so only X.Y.Z or
+# X.Y.Z-suffix will do; the line count keeps a two-line argument out,
+# which grep would accept by its first line.
+if [ "$(printf '%s\n' "$NEW" | wc -l)" -ne 1 ] ||
+    ! printf '%s\n' "$NEW" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+    echo "version-bump: not a version (X.Y.Z or X.Y.Z-suffix): $NEW" >&2
+    exit 2
+fi
+
+# 1 if CHANGELOG.md has a header line that starts with `$1`, taken as is.
+has_header() {
+    awk -v h="$1" 'index($0, h) == 1 { f = 1 } END { exit !f }' CHANGELOG.md
+}
+
+# The one step that can fail — a CHANGELOG with no line to put the header
+# under — is checked first too. After VERSION is written a second run
+# finds the version "already" there and would report success.
+if ! has_header "## [$NEW]" && ! grep -q '^## \[Unreleased\]$' CHANGELOG.md; then
+    echo "version-bump: CHANGELOG.md has no '## [Unreleased]' line to put '## [$NEW]' under" >&2
+    exit 1
+fi
 
 # 1. Regenerate src/version_str.cyr unconditionally — including
 #    same-version invocations. This file is the single source of
@@ -54,7 +77,7 @@ cat > src/version_str.cyr <<EOF
 var VYK_VERSION = "vyk $NEW";
 EOF
 
-if [ "$NEW" = "$OLD" ]; then
+if [ "$NEW" = "$OLD" ] && has_header "## [$NEW]"; then
     echo "Already at $OLD (regenerated src/version_str.cyr)"
     exit 0
 fi
@@ -64,19 +87,16 @@ fi
 #    its own touch.
 echo "$NEW" > VERSION
 
-# 3. CHANGELOG.md — insert new version header after [Unreleased].
-#    Anchored regex matches ONLY the literal "## [Unreleased]"
-#    header line.
-if ! grep -q "## \[$NEW\]" CHANGELOG.md 2>/dev/null; then
-    sed -i "/^## \[Unreleased\]$/a\\
-\\
-## [$NEW] — $(date +%Y-%m-%d)" CHANGELOG.md 2>/dev/null || true
-fi
-# Say so when it did not go in (a `## [Unreleased]` line with trailing
-# blanks matches nothing): through 2.9.11 this reported it inserted.
-if ! grep -q "## \[$NEW\]" CHANGELOG.md 2>/dev/null; then
-    echo "version-bump: CHANGELOG.md has no '## [Unreleased]' line to put '## [$NEW]' under — add it by hand" >&2
-    exit 1
+# 3. CHANGELOG.md — the new version's header after `## [Unreleased]`,
+#    unless it is there already. Written through a temporary file: a run
+#    cut short leaves the CHANGELOG whole.
+HEADER="CHANGELOG.md (header already there)"
+if ! has_header "## [$NEW]"; then
+    awk -v h="## [$NEW] — $(date +%Y-%m-%d)" \
+        '{ print } !d && $0 == "## [Unreleased]" { print ""; print h; d = 1 }' \
+        CHANGELOG.md > CHANGELOG.md.tmp
+    mv CHANGELOG.md.tmp CHANGELOG.md
+    HEADER="CHANGELOG.md (new header inserted)"
 fi
 
 echo "$OLD -> $NEW"
@@ -84,7 +104,7 @@ echo ""
 echo "Updated:"
 echo "  VERSION"
 echo "  src/version_str.cyr (regenerated)"
-echo "  CHANGELOG.md (new header inserted)"
+echo "  $HEADER"
 echo ""
 echo "Still manual:"
 echo "  - CHANGELOG.md body (Added / Changed / Fixed / Security)"

@@ -4,6 +4,271 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.10.2] — 2026-12-25
+
+**A P(-1) pass: audit, repairs, hardening, refactor.** Nine independent
+auditors read the whole tree and reported 137 defects, each reproduced on
+2.10.1; the repairs were merged, reviewed again, and that review's
+findings repaired too; then fourteen areas were each attacked once more, and
+89 further findings repaired or written down
+([report](docs/audit/2026-12-24-2.10.2-hardening-audit.md)). No token
+kind, `Token` layout or public function changes.
+
+**Tokens change** in 45 of the 49 grammars, and in the other four (go,
+graphql, json, toml) for a byte order mark or a form feed; every change is
+listed below.
+The one that matters most: an apostrophe or a stray quote in ordinary text
+no longer opens a string that swallows what follows. Nothing showed it but
+the colours, since a string is not an error. Counted over real files
+against a parser of each format:
+
+| Swallowed by a wrong string | files | 2.10.1 | 2.10.2 |
+|-----------------------------|------:|-------:|-------:|
+| html: tags                  | 2,815 | 449,256 | 1,717 |
+| xml: tags                   | 2,227 | 117,188 | 260 |
+| yaml: keys                  |   928 | 11,417 | 0 |
+| ini, conf, properties: keys | 1,679 | 2,318 | 51 |
+| markdown: bytes of prose    | 1,495 | 1,160,036 | 10,349 |
+
+Gates: 2910/2910 tests; fuzz 8/8, also under `--poison=ab` and `--bounds`;
+smoke OK; lint+fmt exit 0; `cyrius distlib --check` clean. owl, cyim and
+vidya build and pass their tests against the bundle. `scripts/audit/ab-sweep.sh`
+over 5,698 real files, 2.10.1 → 2.10.2: 1,095 differ, no file has more error
+tokens than before, 3,420 fewer in all, and 12 files that exited 1 now exit
+0. The shipped DCE build of `vyk` 244,208 → 264,976 bytes, the default build
+331,848 → 356,760; `dist/vyakarana.cyr` 479,050 → 517,858.
+
+### Fixed — quotes and comments that swallowed what follows
+
+- **html, xml, vue, svelte, yaml, ini.** `<p>it's</p>`, `name: It's`,
+  `size = 5" disk`: a quote opens a string only where one can start —
+  after `=`, a blank, a bracket or a comma, each grammar with its own set —
+  and is punctuation elsewhere. In html and xml a single quote after a
+  blank opens none, so `rock 'n' roll` is text; and so are xml's
+  single-quoted DTD literals, which used to be strings. Where a quote that
+  opens nothing often has a partner, the partner opens nothing either:
+  `<span>'='</span>`, quoted dialogue that ends in a comma, and in yaml and
+  ini a blank, `,`, `:` or `=` in single quotes (`cut -d','`), each one
+  punctuation token.
+- **html: `<script type="text/javascript">`, `<script type="module">` and
+  `<style type="text/css">`**, in either kind of quotes, hand their bodies to
+  javascript and css, as `<script>` and `<style>` do; the whole tag is one
+  punctuation token. Through 2.10.1 html read those bodies itself: no
+  keywords, no comments, and a wrong string that ran past the end of a
+  quarter of the scripts. Of the strings in 533 real bodies whose tag has an
+  attribute, 11,560 of 12,723 are right, 10,605 before. With any other
+  attribute the body is still html's, and there fewer single-quoted strings
+  are found than in 2.10.1 (ADR 0013, 0022).
+- **markdown, mdx.** A stray backtick, a multi-backtick span, or a "```"
+  quoted in a sentence turned prose into code and code into prose to the
+  end of the file. A backtick opens a span only after a blank or opening
+  punctuation, a fence opens only after a line break, a blank or `>`, and
+  a backtick fence's info line holds no backtick. A fence of four or five
+  backticks closes at a run of as many, so it can show a three-backtick one.
+- **Comments that were none.** A `#` inside a word in yaml
+  (`http://x/#top`) and dockerfile (`${v#x}`), `//` inside scss's
+  `url(//…)`, haskell operators that begin with `--` (`-->`), ruby's
+  `=begin` / `=end` in mid-line, and lean's `#` in `#v[1, 2]` or `#s` (a `#`
+  command is a preprocessor line in the first column only).
+- **Strings that closed early or were not read as strings:** shell
+  `$'it\'s'`; an escaped quote in python's and julia's `"""` strings; java
+  text blocks, kotlin raw strings and C# raw strings on several lines;
+  PostgreSQL's `E'…'`; terraform heredocs, whose bodies were code with
+  error tokens; powershell here-strings, which open only where a word starts
+  (`user@"$h"` opens none); ocaml `{|…|}`; swift `#/…/#` where an expression
+  can start, and `#"""#`, which ran to the end of the file; llvm_ir strings
+  that end in a backslash.
+- **Escaped quotes outside strings** open none in makefile and dockerfile
+  (`\"`), css and scss selectors, elixir's character codes (`?"`) and the GNU
+  assembler's (`$'"`).
+- **A `#` in the first column** of an AArch64 `.s` file starts a comment,
+  unless a letter follows it (`#define`). llvm_ir has `/* … */` comments.
+- **Valid code that had error tokens:** elixir's `\\` defaults, cyrius's
+  `?` and `@unsafe`, openqasm's `$0`, `#dim` and `#pragma`, a protobuf type
+  URL, nix's `|>`, ocaml's `{|…|}`, LuaJIT's operators in lua (`!=`, `&&`,
+  `+=`; ADR 0020 amended), and a first `#!` line in kotlin and typescript.
+
+### Fixed — words, operators and numbers
+
+Each list is now the language's own, checked against its compiler,
+reference lexer or manual. Every declared entry can match, which a test
+holds for all 49 grammars.
+
+- **Keywords, new:** c (C11 and C23: `bool`, `nullptr`, `constexpr`,
+  `_Atomic`, …), cpp (`public`, `private`, `protected`, `asm`, `final`,
+  `override`, `contract_assert`), csharp (`event`, `get`, `set`, `init`, `and`, `or`, `not`,
+  `notnull`), kotlin (`inner`, `init`, `constructor`), typescript (`keyof`,
+  `is`, `asserts`, `satisfies`, `override`, `constructor`, `debugger`,
+  `with`), javascript (the last two), swift (nine,
+  `macro`, `sending` and `willSet` among them), cyrius (27: `elif`, `const`,
+  `defer`, `match`, `loop`, …), php (`exit`, `die`, `eval`, the magic
+  constants, and `TRUE`, `FALSE`, `NULL`, `AND`, `OR`, `XOR`), lua (`global`), elixir (`try`,
+  `reraise`, `defdelegate`, `defguardp`, `defoverridable`), ruby's
+  `defined?`, crystal, ocaml, lean, sql (`ADD`, `COLUMN`, `RETURNING`, …),
+  protobuf (`inf`, `nan`), llvm_ir's flags and attributes, openqasm,
+  yaml's `True` / `NULL` forms, scss's `!default` and `!global`.
+- **No longer keywords:** zig's `async` and `await`, julia's and crystal's
+  `and` / `or` / `not`, php's `this` and `not`, swift's `module`, cpp's
+  `module` and `restrict`: none is one in its language, but for cpp's
+  `module`, a contextual word that real code uses as a name.
+- **Operators that came out in pieces** are one token: `...`, `::`, `##`,
+  `>>>=`, `<<=`, `|=`, `->>`, `..<` and the like, in over twenty grammars.
+- **powershell parameters.** `-include` was `-in` and `clude`, `-force`
+  `-f` and `orce`: an operator that ends in a letter matches only where
+  the word ends. That holds for a consumer's grammars too.
+- **Names:** `max-age` in ini files is one identifier, as are primed ocaml
+  names and llvm_ir's `%lpad.split-lp`.
+- **Numbers:** C23's `1'000`, `1_000` in cyml and openqasm, `0b1010` in c,
+  haskell and the GNU assembler grammars, php's `0o17`, protobuf's `.5`
+  and `1.`.
+- **Cyrius directives:** `#assert`, `#regalloc`, `#alloc`, `#bounds`,
+  `#pe_import`, `#ref` and `#endplat` are preprocessor lines; `#elseif` is
+  a comment, as the compiler reads it.
+
+### Fixed — detection
+
+- **AArch64 assembly.** The vote between the two GNU assembler grammars
+  missed code indented with tabs: 564 of 672 AArch64 files went to the
+  right one, now 668; x86, 854 → 864 of 864. It takes 43 µs a file, not
+  750 (ADR 0015).
+- **`env` lines.** `#!/usr/bin/env -S DEBUG=1 python3` and `env -u NAME
+  python3` were not detected, or detected as another language;
+  `--split-string=CMD` is the long form of `-S`.
+- **`.asm` files.** NASM local labels with a digit or `_` (`.next_1:`), `struc`
+  fields without a colon, and MASM files (`.model`, `.code`) went to the GNU
+  grammars, so their `;` comments were code. They go to `nasm`.
+- **New routes:** `.mts`, `.cts` (typescript), `.pyi`, `.pyw` (python),
+  `.zon` (zig), `.rake`, `.gemspec`, `.podspec`, `Rakefile`, `Gemfile`,
+  `Podfile`, `Vagrantfile` (ruby) and the interpreter `kotlin`. The
+  extensions are code-fence tags as well. `Gemfile.lock` is not Ruby.
+
+### Fixed — the scanner, streams and documents
+
+- **Ruby and PHP heredocs after `((`.** `f((a + b), <<~EOS)` was read as an
+  arithmetic shift, so the body came back as code. Only shell has `((`
+  arithmetic now.
+- **A shell opener line continued with `\`.** After `cat <<EOF \` the
+  continued command line was read as the heredoc's body.
+- **Form feed and vertical tab** are whitespace, as in C. Each was an
+  `error` token, so a GNU source file with page breaks made `vyk` exit 1.
+- **A UTF-8 byte order mark** is one 3-byte whitespace token, and what
+  follows it still counts as the start of the input. It was part of the
+  first word, so `using` in a C# file saved with one was an identifier; in
+  JSON and TOML it was three `error` tokens.
+- **A stream could differ from one feed** in eight more ways, all found by
+  streaming generated consumer grammars. The first reached C and C++, the
+  others need a consumer's own grammar: a char literal or longer opener
+  behind a string prefix cut mid-way (`L'\U0001F600'`), a heredoc start cut
+  mid-way, a line rule's token that happens to end like a pair's, a fence
+  left open on a heredoc's opener line, a raw string prefix before a
+  delimiter other than `"`, a closed pair after a number that could still
+  take its bytes, the byte looked back at after a one-byte region body, and
+  a `((` left open at a line break inside a compose span.
+- **A shell line with a rewritten delimiter and a second heredoc**
+  (`cat <<E\OF; cat <<B`) held a stream back for up to 1 MiB.
+- **`tokenize_doc_edit` on a text of 16 MiB or more** with a heredoc over
+  1 MiB in it returned the previous text's tokens, and a success count. A
+  document that then shrank back under 16 MiB kept tokens one feed would
+  not give.
+- **Out of memory.** A document whose buffers cannot grow fails with
+  `VYK_ERR_OVERFLOW` and is empty until the next set, where it returned
+  tokens for part of the text. A grammar does not load. On 2.10.1, refusing
+  each allocation of one `grammar_load` in turn crashed 239 times of 254 and
+  loaded a short grammar 8 times.
+- **After a failed `tokenize_doc_set`**, `tokenize_doc_changed_old` counted
+  the partial new tokens, not the ones the document had lost.
+- **After `tokenize_stream_discard_consumed`** there is no current token:
+  `_kind`, `_start` and `_len` return 0. They usually still answered, and
+  now and then did not, depending on how full the staging was.
+- **`grammar_load` refuses more broken files**: one without a `name` (its
+  `extensions` still routed, so `main.rs` had no language at all), an unknown
+  `kind`, a list that is none or never closes, an unclosed string, a NUL or
+  line break inside one, a line that holds more than its value and a comment,
+  a word without `=`, a key in quotes, a header without its `]`, an `escape`
+  of more than one byte, `end` on a line rule, and two rules under one
+  `[[rules]]`. Keys and sections it does not know are still ignored, and so
+  is a cyml `---` body.
+- **Null arguments** no longer crash: `grammar_load(0)`,
+  `list_languages_into(0)`, a 0 tokenbuf in `tokenbuf_count`, `_push` and
+  `_drop_front`, a 0 chunk with a length, and `detect_language_combined` of a
+  `.s` path with a 0 text.
+
+### Fixed — the command
+
+- **Out of memory** made `vyk` print the first part of a file's tokens and
+  exit 0. It now checks that the tokens cover the input before it writes
+  anything, and exits 3 with nothing on stdout; so does a run refused any
+  scratch memory.
+- **`--theme`** lets no C1 control byte through behind an invalid UTF-8 lead
+  byte, and puts no colour code inside a character whose bytes are separate
+  tokens.
+
+### Performance
+
+- **Tokenizing takes 30 to 67 % less time** on the bench's four inputs
+  (paired with 2.10.1 on a loaded host), and about a fifth of the
+  instructions over 5,615 real files in one feed, 28 % in chunks. The
+  scanner asks a table which steps can start with the byte at hand instead
+  of trying every rule, and looks keywords up in an index instead of
+  comparing every one. Telling the two GNU assemblers apart takes a tenth of
+  the time.
+- **A document edit costs about a third of the instructions**, and one key
+  in a long `<script>`, `<style>` or cyml body reads one checkpoint's worth.
+- **A stream fed once and finished** writes straight into the caller's
+  tokenbuf. A new stream for a 95 KB Rust file takes 0.92 MB of heap, not
+  1.71. `grammar_load` of a file reuses one read buffer: 50 loads leave
+  0.27 MB on the heap, not 1.85. `bootstrap_grammars` takes 404,400 bytes,
+  348,696 before.
+- **Inputs that took quadratic time and no longer do**: many fence openers on
+  one line of markdown (360 KB, 20 s); an unclosed backtick name in SQL,
+  Kotlin or Swift, a C# verbatim string made of doubled quotes, a run of
+  blanks after an MDX `import`, and a shell heredoc line kept open by
+  strings, all fed in small chunks (1 MB, up to 53 s); a grammar that nests
+  in itself (520 KB, 26 s). And in consumer grammars: number suffixes, open
+  pairs of any kind, held `end_blank` regions, heredoc starts inside a
+  delimiter word, fences of tag bytes or with heredocs inside.
+
+### Changed
+
+- **A `compose_fenced` rule takes `start_after`**, and so does a pair rule
+  (ADR 0016, 0022): the byte before the opener must be one of those
+  listed. For authors of `.cyml` grammars.
+- **Resolved issues are archived** in `docs/development/issues/archived/`,
+  repros beside them in `archived/repros/`, so a file directly under
+  `issues/` is an open one. All four so far are resolved and moved.
+
+### Refactored
+
+- One helper each where the engine had written the same thing two or three
+  times: the compose body, the ASCII case-insensitive compare, the pair
+  opener's test; `bootstrap_grammars` is a loop over the embedded table;
+  ten byte loops are `memcpy` / `memset`. Dead branches and two unused
+  stream fields' code are gone.
+
+### Tests, gates and tooling
+
+- **`fuzz/consumer_grammar.fcyr`** streams 14,000 cases of generated
+  grammars against one feed; **`fuzz/slice.fcyr`** scans 532,760 windows
+  of the corpora beside an unreadable page. `fuzz/retokenize.fcyr` also
+  edits documents past lowered bounds (328,021 edits).
+- **Gates that could not fail and now do:** CI regenerated a stale `dist/`
+  before checking it; the `sh -n` loop reported only its last script; the
+  audit sweeps ran the previous grammars after an edit; no gate compared
+  the version in `VERSION`, the binary, the man page, this file and the
+  bundle. `scripts/lint-fmt.sh` covers `fuzz/`, `tests/bcyr/` and every
+  script.
+- **`scripts/audit/old-toolchains.sh`** builds the bundle with the
+  toolchains consumers pin: the gates use this repo's, and so cannot see a
+  stdlib function or a syntax that a consumer's lacks. 6.6.0 to 6.7.24
+  build it. **`scripts/audit/sample.sh`** picks real files for the sweeps,
+  by grammar. **`scripts/version-bump.sh`** refuses what is not a version and
+  leaves no half-bumped tree.
+- **`scripts/smoke.sh`** runs from any directory and refuses a temp directory
+  that already exists. CI also compiles the bundle: `cyrius distlib --check`
+  passes one that does not compile.
+- 2910 assertions, 1565 before. Every one written for a defect was run
+  against the engine or the grammars of the version before and fails there.
+
 ## [2.10.1] — 2026-12-24
 
 **Three requests from owl, and the toolchain at cyrius 6.7.24.** A stream
@@ -5182,7 +5447,7 @@ behavioural changes; cleanup, audit, and doc-sync only.
 - **Toolchain pin bumped to cyrius `5.9.36`** (was `5.6.0` on the
   1.0.2 cut; an interim bump to `5.9.32` was filed as blocked on an
   upstream `include`-graph regression — see
-  `docs/development/issues/2026-05-07-cyrius-include-graph-regression.md`).
+  `docs/development/issues/archived/2026-05-07-cyrius-include-graph-regression.md`).
   The regression is resolved on `5.9.36`: `cyrius build src/main.cyr
   build/vyk` is green, `cyrius test tests/vyakarana.tcyr` reports
   399/399 passing, and `scripts/smoke.sh` reports all M0+M1+M2+M3

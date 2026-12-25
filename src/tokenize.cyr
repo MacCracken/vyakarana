@@ -35,9 +35,7 @@
 #   16  buf_cap     i64 — current allocation size
 #   24  grammar     ptr to grammar record (looked up at _new)
 #   32  finished    i64  (0 / 1) — set by tokenize_stream_finish
-#   40  cursor      i64 — buffer-relative position of next byte to scan
-#                          (always 0 in 2.0.1 because compaction follows
-#                          every commit, but kept distinct for clarity)
+#   40  (unused)
 #   48  abs_offset  i64 — absolute offset of buf_ptr[0] in the original
 #                          stream. Increments by `consumed` after each
 #                          drain compaction. Tokens emit with
@@ -63,9 +61,9 @@
 #                          the close marker — drops O(N²) → O(N) for
 #                          big-partial cases.
 #   88  scratch_tb  ptr — the drain's scan tokenbuf, reused (2.5.2)
-#   96  last_byte   i64 — last committed byte, -1 = none; the
-#                          `start_after` boundary at the buffer start
-#                          (ADR 0022, 2.6.0)
+#   96  last_byte   i64 — last committed byte, or a DsPrev: nothing yet,
+#                          or only a byte order mark; the `start_after`
+#                          boundary at the buffer start (ADR 0022, 2.6.0)
 #  104  watch_mode  i64 — hold watch (ADR 0023, 0028): 0 off,
 #                          1 terminator search, 2 next line break,
 #                          3 a marker cstr at +112 (a compose closer, or
@@ -86,7 +84,11 @@
 #                          (`r"…"`, ADR 0027): its close scan ignores
 #                          escapes (2.8.0)
 #  176  watch_scan  i64 —   mode 1: how far the line at +136 has been
-#                          searched for its LF (2.8.0)
+#                          searched for its LF (2.8.0); mode 3 with lead 2:
+#                          how far the blanks after +136 have been read, with
+#                          lead 1 or a cstr: the last marker that starts no
+#                          line; a heredoc's modes 2 and 3: the held bytes'
+#                          length at the last scan
 #  184  hold_max    i64 —   the held region's bound: VYK_HEREDOC_HOLD_MAX
 #                          or VYK_COMPOSE_HOLD_MAX (2.8.0; a heredoc hold
 #                          watches in modes 1 – 3, a compose hold in 2 – 4)
@@ -95,8 +97,9 @@
 #                          mode 3's copy of an inline literal's closer
 #                          (ADR 0030, 2.9.5)
 #  200  watch_lead  i64 —   mode 3: where the marker counts — 0 anywhere,
-#                          1 at a line start, else a cstr of the bytes
-#                          allowed before it on its line (2.9.1)
+#                          1 at a line start, 2 before a blank line
+#                          (2.10.2), else a cstr of the bytes allowed
+#                          before it on its line (2.9.1)
 #  208  watch_esc   i64 —   mode 3: escape byte; an escaped marker is no
 #                          close (2.9.1)
 #  216  last_byte2  i64 — the committed byte before last_byte, -1 = none;
@@ -112,9 +115,11 @@
 #  232  rg_inner    ptr —   the inner grammar
 #  240  rg_end      ptr —   the end marker (cstr, the outer grammar's), 0
 #                          for kinds 4 and 5
-#  248  —           i64 —   unused (2.9.10 – 2.9.11: a fence's end_indent)
+#  248  rg_prev     i64 —   the byte before the body: the outer grammar's
+#                          look-behind once a one-byte body ends (2.10.2)
 #  256  rg_from     i64 —   where the end-marker search resumes in buf
-#  264  —           i64 —   unused (2.9.10 – 2.9.11: a fence's line state)
+#  264  rg_blank    i64 —   kind 5: how far a run of blanks that may be the
+#                          ending blank line has been read
 #  272  rg_off      i64 —   body bytes committed; 0 = the scan starts at
 #                          the body's start, as a single feed's nested
 #                          scan does
@@ -275,105 +280,56 @@ var _grammars_bootstrapped = 0;
 fn bootstrap_grammars() {
     if (_grammars_bootstrapped == 1) { return 0; }
     _grammars_bootstrapped = 1;
-    var gs = grammar_load("grammars/shell.cyml");
-    if (gs != 0) { registry_add(gs); }
-    var gt = grammar_load("grammars/toml.cyml");
-    if (gt != 0) { registry_add(gt); }
-    var gj = grammar_load("grammars/json.cyml");
-    if (gj != 0) { registry_add(gj); }
-    var gc = grammar_load("grammars/cyrius.cyml");
-    if (gc != 0) { registry_add(gc); }
-    var gr = grammar_load("grammars/rust.cyml");
-    if (gr != 0) { registry_add(gr); }
-    var gy = grammar_load("grammars/yaml.cyml");
-    if (gy != 0) { registry_add(gy); }
-    var gm = grammar_load("grammars/markdown.cyml");
-    if (gm != 0) { registry_add(gm); }
-    var gcc = grammar_load("grammars/c.cyml");
-    if (gcc != 0) { registry_add(gcc); }
-    var gts = grammar_load("grammars/typescript.cyml");
-    if (gts != 0) { registry_add(gts); }
-    var gjs = grammar_load("grammars/javascript.cyml");
-    if (gjs != 0) { registry_add(gjs); }
-    var gpy = grammar_load("grammars/python.cyml");
-    if (gpy != 0) { registry_add(gpy); }
-    var ggo = grammar_load("grammars/go.cyml");
-    if (ggo != 0) { registry_add(ggo); }
-    var gzig = grammar_load("grammars/zig.cyml");
-    if (gzig != 0) { registry_add(gzig); }
-    var gasm86 = grammar_load("grammars/asm_x86_64.cyml");
-    if (gasm86 != 0) { registry_add(gasm86); }
-    var gasmarm = grammar_load("grammars/asm_aarch64.cyml");
-    if (gasmarm != 0) { registry_add(gasmarm); }
-    var gjava = grammar_load("grammars/java.cyml");
-    if (gjava != 0) { registry_add(gjava); }
-    var gkt = grammar_load("grammars/kotlin.cyml");
-    if (gkt != 0) { registry_add(gkt); }
-    var gcpp = grammar_load("grammars/cpp.cyml");
-    if (gcpp != 0) { registry_add(gcpp); }
-    var gcs = grammar_load("grammars/csharp.cyml");
-    if (gcs != 0) { registry_add(gcs); }
-    var gphp = grammar_load("grammars/php.cyml");
-    if (gphp != 0) { registry_add(gphp); }
-    var grb = grammar_load("grammars/ruby.cyml");
-    if (grb != 0) { registry_add(grb); }
-    var glua = grammar_load("grammars/lua.cyml");
-    if (glua != 0) { registry_add(glua); }
-    var gswift = grammar_load("grammars/swift.cyml");
-    if (gswift != 0) { registry_add(gswift); }
-    var gex = grammar_load("grammars/elixir.cyml");
-    if (gex != 0) { registry_add(gex); }
-    var gml = grammar_load("grammars/ocaml.cyml");
-    if (gml != 0) { registry_add(gml); }
-    var ghs = grammar_load("grammars/haskell.cyml");
-    if (ghs != 0) { registry_add(ghs); }
-    var gsql = grammar_load("grammars/sql.cyml");
-    if (gsql != 0) { registry_add(gsql); }
-    var ggql = grammar_load("grammars/graphql.cyml");
-    if (ggql != 0) { registry_add(ggql); }
-    var gpb = grammar_load("grammars/protobuf.cyml");
-    if (gpb != 0) { registry_add(gpb); }
-    var ghtml = grammar_load("grammars/html.cyml");
-    if (ghtml != 0) { registry_add(ghtml); }
-    var gxml = grammar_load("grammars/xml.cyml");
-    if (gxml != 0) { registry_add(gxml); }
-    var gcss = grammar_load("grammars/css.cyml");
-    if (gcss != 0) { registry_add(gcss); }
-    var gscss = grammar_load("grammars/scss.cyml");
-    if (gscss != 0) { registry_add(gscss); }
-    var gdf = grammar_load("grammars/dockerfile.cyml");
-    if (gdf != 0) { registry_add(gdf); }
-    var gmk = grammar_load("grammars/makefile.cyml");
-    if (gmk != 0) { registry_add(gmk); }
-    var gini = grammar_load("grammars/ini.cyml");
-    if (gini != 0) { registry_add(gini); }
-    var gcyml = grammar_load("grammars/cyml.cyml");
-    if (gcyml != 0) { registry_add(gcyml); }
-    var gll = grammar_load("grammars/llvm_ir.cyml");
-    if (gll != 0) { registry_add(gll); }
-    var gps = grammar_load("grammars/powershell.cyml");
-    if (gps != 0) { registry_add(gps); }
-    var gcr = grammar_load("grammars/crystal.cyml");
-    if (gcr != 0) { registry_add(gcr); }
-    var gjul = grammar_load("grammars/julia.cyml");
-    if (gjul != 0) { registry_add(gjul); }
-    var gvue = grammar_load("grammars/vue.cyml");
-    if (gvue != 0) { registry_add(gvue); }
-    var gsvel = grammar_load("grammars/svelte.cyml");
-    if (gsvel != 0) { registry_add(gsvel); }
-    var gnix = grammar_load("grammars/nix.cyml");
-    if (gnix != 0) { registry_add(gnix); }
-    var gtf = grammar_load("grammars/terraform.cyml");
-    if (gtf != 0) { registry_add(gtf); }
-    var gqasm = grammar_load("grammars/openqasm.cyml");
-    if (gqasm != 0) { registry_add(gqasm); }
+    registry_add(grammar_load("grammars/shell.cyml"));
+    registry_add(grammar_load("grammars/toml.cyml"));
+    registry_add(grammar_load("grammars/json.cyml"));
+    registry_add(grammar_load("grammars/cyrius.cyml"));
+    registry_add(grammar_load("grammars/rust.cyml"));
+    registry_add(grammar_load("grammars/yaml.cyml"));
+    registry_add(grammar_load("grammars/markdown.cyml"));
+    registry_add(grammar_load("grammars/c.cyml"));
+    registry_add(grammar_load("grammars/typescript.cyml"));
+    registry_add(grammar_load("grammars/javascript.cyml"));
+    registry_add(grammar_load("grammars/python.cyml"));
+    registry_add(grammar_load("grammars/go.cyml"));
+    registry_add(grammar_load("grammars/zig.cyml"));
+    registry_add(grammar_load("grammars/asm_x86_64.cyml"));
+    registry_add(grammar_load("grammars/asm_aarch64.cyml"));
+    registry_add(grammar_load("grammars/java.cyml"));
+    registry_add(grammar_load("grammars/kotlin.cyml"));
+    registry_add(grammar_load("grammars/cpp.cyml"));
+    registry_add(grammar_load("grammars/csharp.cyml"));
+    registry_add(grammar_load("grammars/php.cyml"));
+    registry_add(grammar_load("grammars/ruby.cyml"));
+    registry_add(grammar_load("grammars/lua.cyml"));
+    registry_add(grammar_load("grammars/swift.cyml"));
+    registry_add(grammar_load("grammars/elixir.cyml"));
+    registry_add(grammar_load("grammars/ocaml.cyml"));
+    registry_add(grammar_load("grammars/haskell.cyml"));
+    registry_add(grammar_load("grammars/sql.cyml"));
+    registry_add(grammar_load("grammars/graphql.cyml"));
+    registry_add(grammar_load("grammars/protobuf.cyml"));
+    registry_add(grammar_load("grammars/html.cyml"));
+    registry_add(grammar_load("grammars/xml.cyml"));
+    registry_add(grammar_load("grammars/css.cyml"));
+    registry_add(grammar_load("grammars/scss.cyml"));
+    registry_add(grammar_load("grammars/dockerfile.cyml"));
+    registry_add(grammar_load("grammars/makefile.cyml"));
+    registry_add(grammar_load("grammars/ini.cyml"));
+    registry_add(grammar_load("grammars/cyml.cyml"));
+    registry_add(grammar_load("grammars/llvm_ir.cyml"));
+    registry_add(grammar_load("grammars/powershell.cyml"));
+    registry_add(grammar_load("grammars/crystal.cyml"));
+    registry_add(grammar_load("grammars/julia.cyml"));
+    registry_add(grammar_load("grammars/vue.cyml"));
+    registry_add(grammar_load("grammars/svelte.cyml"));
+    registry_add(grammar_load("grammars/nix.cyml"));
+    registry_add(grammar_load("grammars/terraform.cyml"));
+    registry_add(grammar_load("grammars/openqasm.cyml"));
     # 2.9.9: NASM, MDX, Lean 4.
-    var gnasm = grammar_load("grammars/nasm.cyml");
-    if (gnasm != 0) { registry_add(gnasm); }
-    var gmdx = grammar_load("grammars/mdx.cyml");
-    if (gmdx != 0) { registry_add(gmdx); }
-    var glean = grammar_load("grammars/lean.cyml");
-    if (glean != 0) { registry_add(glean); }
+    registry_add(grammar_load("grammars/nasm.cyml"));
+    registry_add(grammar_load("grammars/mdx.cyml"));
+    registry_add(grammar_load("grammars/lean.cyml"));
     return 0;
 }
 
@@ -409,14 +365,13 @@ fn tokenize_stream_new(lang) {
     store64(s + 16, VYK_STREAM_INIT_CAP);
     store64(s + 24, g);
     store64(s + 32, 0);
-    store64(s + 40, 0);
     store64(s + 48, 0);
     store64(s + 56, staging);          # staging_tb (pull adapter)
     store64(s + 64, 0);                # next_idx
     store64(s + 72, (0 - 1));          # pending_idx — none (2.0.3)
     store64(s + 80, 0);                # scan_resume
     store64(s + 88, scratch);          # scratch_tb, reused per drain (2.5.2)
-    store64(s + 96, (0 - 1));          # last committed byte, -1 = none (2.6.0)
+    store64(s + 96, DS_PREV_START);    # last committed byte (2.6.0)
     store64(s + 104, 0);               # watch mode, 0 = off (2.6.0)
     store64(s + 112, 0);               #   delimiter offset in buf
     store64(s + 120, 0);               #   delimiter length
@@ -431,13 +386,13 @@ fn tokenize_stream_new(lang) {
     store64(s + 192, 0);               # heredoc watch: delimiter copy buffer (2.9.1)
     store64(s + 200, 0);               # mode 3: where the marker counts (2.9.1)
     store64(s + 208, 0);               # mode 3: escape byte, 0 = none (2.9.1)
-    store64(s + 216, (0 - 1));         # the committed byte before that, -1 = none (2.9.3)
+    store64(s + 216, DS_PREV_START);   # the committed byte before that (2.9.3)
     store64(s + 224, 0);               # resumable region: kind, 0 = none (2.9.10)
     store64(s + 232, 0);               #   inner grammar
     store64(s + 240, 0);               #   end marker
-    store64(s + 248, 0);               #   unused (2.9.10 – 2.9.11: a fence's end_indent)
+    store64(s + 248, 0);               #   the byte before the body (2.10.2)
     store64(s + 256, 0);               #   end-marker search resume
-    store64(s + 264, 0);               #   unused (2.9.10 – 2.9.11: a fence's line state)
+    store64(s + 264, 0);               #   blank-run resume, kind 5
     store64(s + 272, 0);               #   body bytes committed
     store64(s + 280, 0);               # a hold gave up at its bound (2.9.12)
     store64(s + 288, 0);               # pull adapter: staging tokens dropped behind the cursor (2.9.12)
@@ -466,12 +421,7 @@ fn _vyk_stream_grow(s, needed) {
     # the existing channel (feed turns this into VYK_ERR_OVERFLOW)
     # rather than copying into a NULL buffer.
     if (new_buf == 0) { return 0; }
-    var len = load64(s + 8);
-    var i = 0;
-    while (i < len) {
-        store8(new_buf + i, load8(old_buf + i));
-        i = i + 1;
-    }
+    memcpy(new_buf, old_buf, load64(s + 8));
     store64(s,      new_buf);
     store64(s + 16, new_cap);
     return 1;
@@ -479,11 +429,13 @@ fn _vyk_stream_grow(s, needed) {
 
 # Feed `n` bytes from `chunk` into the stream's internal buffer.
 # Returns VYK_OK on success, VYK_ERR_FINISHED if finish() already
-# ran, VYK_ERR_OVERFLOW if the buffer cap would be exceeded.
+# ran, VYK_ERR_OVERFLOW if the bytes cannot be taken: the buffer cap would
+# be exceeded, memory is refused, or there is no stream or no chunk.
 fn tokenize_stream_feed(s, chunk, n) {
     if (s == 0) { return VYK_ERR_OVERFLOW; }
     if (load64(s + 32) == 1) { return VYK_ERR_FINISHED; }
     if (n <= 0) { return VYK_OK; }
+    if (chunk == 0) { return VYK_ERR_OVERFLOW; }
     var len = load64(s + 8);
     # Reject an `n` so large that `len + n + 1` wraps i64 negative.
     # A negative `needed` makes _vyk_stream_grow's `cap >= needed` test
@@ -503,11 +455,7 @@ fn tokenize_stream_feed(s, chunk, n) {
     var needed = len + n + 1;   # +1 for trailing NUL
     if (_vyk_stream_grow(s, needed) == 0) { return VYK_ERR_OVERFLOW; }
     var buf = load64(s);
-    var i = 0;
-    while (i < n) {
-        store8(buf + len + i, load8(chunk + i));
-        i = i + 1;
-    }
+    memcpy(buf + len, chunk, n);
     store64(s + 8, len + n);
     return VYK_OK;
 }
@@ -516,12 +464,14 @@ fn tokenize_stream_feed(s, chunk, n) {
 # — `lead` 1 — or follows only bytes of cstr `lead` since one: the
 # byte before that run is a line break. Reaching the buffer's start is
 # no line start: a held region begins at its opener, before any close.
-fn _stream_at_line_lead(buf, p, lead) {
+# `bad` is the last marker found not to start one (0: none yet): a run that
+# reaches back to it does not either.
+fn _stream_at_line_lead(buf, p, lead, bad) {
     var k = p;
     if (lead != 1) {
-        while ((k > 0) && (_ds_byte_in(lead, load8(buf + k - 1)) == 1)) { k = k - 1; }
+        while ((k > bad) && (_ds_byte_in(lead, load8(buf + k - 1)) == 1)) { k = k - 1; }
     }
-    if (k == 0) { return 0; }
+    if (k <= bad) { return 0; }
     if (load8(buf + k - 1) == 10) { return 1; }
     return 0;
 }
@@ -592,7 +542,12 @@ fn _stream_run_class(g, buf, t_kind, t_start, t_len) {
         k = k + 1;
     }
     if ((t_kind == TK_COMMENT) || (t_kind == TK_PREPROCESSOR)) { return 0; }
-    if ((t_kind == TK_IDENT) || (t_kind == TK_KEYWORD)) { return 2; }
+    if ((t_kind == TK_IDENT) || (t_kind == TK_KEYWORD)) {
+        # A rule may emit `ident` in a grammar that declares none: it has no
+        # `ident_cont` table to read.
+        if (grammar_ident_cont(g) == 0) { return 0; }
+        return 2;
+    }
     # Whitespace in every grammar (2.9.1). 2.8.0 left heredoc grammars out;
     # a heredoc's body only begins after an opener, and then the heredoc
     # hold applies and this watch is not armed — so a 1 MiB blank run in
@@ -652,26 +607,21 @@ fn _stream_num_lookahead(g) {
 # starts at `p`, so `p + max_marker <= buf_len` is exactly the point
 # where the buffer is known to hold every candidate. Operators are 1-4
 # bytes in practice; the rule markers and char literals measured below
-# reach 12 (`<![CDATA[`, `</script>`, DS_CHAR_LITERAL_MAX), so this
-# holds back at most a few bytes per drain.
+# reach 12 (`<![CDATA[`, DS_CHAR_LITERAL_MAX), and html's 31
+# (`<script type="text/javascript">`), so this holds back a few bytes per
+# drain. They are scanned again at the next one: a cost only where feeds
+# are no longer than that.
 fn _stream_max_marker(g) {
+    if (load64(g + 304) == 0) { store64(g + 304, _stream_max_marker_of(g)); }
+    return load64(g + 304);
+}
+
+fn _stream_max_marker_of(g) {
     var best = 1;
-    var ops = grammar_operators(g);
-    var n = vec_len(ops);
-    var i = 0;
-    while (i < n) {
-        var l = strlen(vec_get(ops, i));
-        if (l > best) { best = l; }
-        i = i + 1;
-    }
-    var pun = grammar_punctuation(g);
-    var pn = vec_len(pun);
-    var pi = 0;
-    while (pi < pn) {
-        var pl = strlen(vec_get(pun, pi));
-        if (pl > best) { best = pl; }
-        pi = pi + 1;
-    }
+    # `#!`: a pair that opens on `#` must not pend on it alone.
+    if (grammar_shebang_on(g) == 1) { best = 2; }
+    best = _stream_max_len(grammar_operators(g), (0 - 1), best);
+    best = _stream_max_len(grammar_punctuation(g), (0 - 1), best);
     # Rule START markers count too, and for the same reason. A pair
     # opener arriving one byte short scans as ordinary operators:
     # `tests/corpus/concept.xml` at chunk=3 turned the 287-byte
@@ -681,16 +631,8 @@ fn _stream_max_marker(g) {
     # 689. Pair END markers are included as well: the close is what
     # terminates the span, so the same one-byte-short case applies.
     var prs = grammar_pair_rules(g);
-    var rn = vec_len(prs);
-    var ri = 0;
-    while (ri < rn) {
-        var r = vec_get(prs, ri);
-        var sl = strlen(pair_rule_start(r));
-        if (sl > best) { best = sl; }
-        var el = strlen(pair_rule_end(r));
-        if (el > best) { best = el; }
-        ri = ri + 1;
-    }
+    best = _stream_max_len(prs, 8, best);
+    best = _stream_max_len(prs, 16, best);
     var lrs = grammar_line_rules(g);
     var ln = vec_len(lrs);
     var li = 0;
@@ -704,30 +646,12 @@ fn _stream_max_marker(g) {
         if (ll > best) { best = ll; }
         li = li + 1;
     }
-    var crs = grammar_compose_rules(g);
-    var cn = vec_len(crs);
-    var ci = 0;
-    while (ci < cn) {
-        var cl = strlen(compose_rule_start(vec_get(crs, ci)));
-        if (cl > best) { best = cl; }
-        ci = ci + 1;
-    }
-    var cfs = grammar_compose_fenced_rules(g);
-    var fn2 = vec_len(cfs);
-    var fi = 0;
-    while (fi < fn2) {
-        var fl = strlen(compose_fenced_rule_start(vec_get(cfs, fi)));
-        if (fl > best) { best = fl; }
-        fi = fi + 1;
-    }
-    var crr = grammar_compose_region_rules(g);
-    var rrn = vec_len(crr);
-    var rri = 0;
-    while (rri < rrn) {
-        var rl = strlen(compose_region_rule_start(vec_get(crr, rri)));
-        if (rl > best) { best = rl; }
-        rri = rri + 1;
-    }
+    best = _stream_max_len(grammar_compose_rules(g), 0, best);
+    best = _stream_max_len(grammar_compose_fenced_rules(g), 0, best);
+    best = _stream_max_len(grammar_compose_region_rules(g), 0, best);
+    # A heredoc rule's start counts as well: `<<<` cut after `<<` is two
+    # other tokens when no operator of the grammar is that long.
+    best = _stream_max_len(grammar_heredoc_rules(g), 8, best);
     # Char literals are markers too: up to DS_CHAR_LITERAL_MAX bytes.
     # A `'\n'` whose feed ended after `'\n` failed the literal shape,
     # fell through to the `'` operator, and that operator — shorter
@@ -735,27 +659,39 @@ fn _stream_max_marker(g) {
     # chunk invariance on c, ocaml, julia, crystal and both asm
     # corpora; through 2.5.1 this function measured only operators
     # and rule markers. 2.5.2 audit P1-2.
-    if (grammar_char_literal(g) == 1) {
-        if (DS_CHAR_LITERAL_MAX > best) { best = DS_CHAR_LITERAL_MAX; }
+    # A string prefix counts together with what it opens — a pair's start
+    # or a whole char literal: until those bytes are in, the prefix alone
+    # is an identifier or, symbol-shaped (`$@`), operators, and a feed that
+    # ends before the last `'` of `L'\U0001F600'` would split off the `L`.
+    var cpm = _stream_max_len(grammar_string_prefixes(g), (0 - 1), 0);
+    var rpm = _stream_max_len(grammar_raw_string_prefixes(g), (0 - 1), cpm);
+    if (rpm > 0) {
+        var ri = 0;
+        while (ri < vec_len(prs)) {
+            var qs = pair_rule_start(vec_get(prs, ri));
+            var qb = load8(qs);
+            if ((qb == 34) || (qb == 39) || (qb == 96)) {
+                if (rpm + strlen(qs) > best) { best = rpm + strlen(qs); }
+            }
+            ri = ri + 1;
+        }
     }
-    # A symbol-shaped string prefix and its quote (2.9.6): `$@` arriving
-    # without its `"` is two operators, which must not commit.
-    var slt = grammar_sym_prefix_lead(g);
-    if (slt != 0) {
-        best = _stream_sym_marker(slt, grammar_string_prefixes(g), best);
-        best = _stream_sym_marker(slt, grammar_raw_string_prefixes(g), best);
+    if (grammar_char_literal(g) == 1) {
+        if (cpm + DS_CHAR_LITERAL_MAX > best) { best = cpm + DS_CHAR_LITERAL_MAX; }
     }
     return best;
 }
 
-# `best`, raised to cover each symbol-shaped prefix in `v` plus its quote.
-# (No allocation: this runs on every drain.)
-fn _stream_sym_marker(slt, v, best) {
+# The longest marker in `v`, or `best`: cstrs, or — `off` >= 0 — rules
+# that keep one at `off` (0 there: none).
+fn _stream_max_len(v, off, best) {
     var k = 0;
     while (k < vec_len(v)) {
-        var w = vec_get(v, k);
-        if (char_class_match(slt, load8(w)) == 1) {
-            if (strlen(w) + 1 > best) { best = strlen(w) + 1; }
+        var cs = vec_get(v, k);
+        if (off >= 0) { cs = load64(cs + off); }
+        if (cs != 0) {
+            var l = strlen(cs);
+            if (l > best) { best = l; }
         }
         k = k + 1;
     }
@@ -770,11 +706,14 @@ fn _stream_sym_marker(slt, v, best) {
 # at a line break was committed as a finished line comment would be.
 var _stream_pre_raw = 0;
 
-fn _stream_str_prefix(g, buf, t_start, t_len) {
+# `pb` is the byte before the token, -1 for none.
+fn _stream_str_prefix(g, buf, t_start, t_len, pb) {
     _stream_pre_raw = 0;
     var rawv = grammar_raw_string_prefixes(g);
     var plv = grammar_string_prefixes(g);
     if ((vec_len(rawv) == 0) && (vec_len(plv) == 0)) { return 0; }
+    # Pair rules run before prefixes: a token one of them opens has none.
+    if (_stream_find_pair_rule(g, buf, t_start, t_len, TK_STRING, pb) >= 0) { return 0; }
     # A symbol-shaped prefix (C#'s `@"…"`, 2.9.6).
     var spl = _ds_sym_prefix(g, buf, t_start + t_len, t_start);
     if (spl > 0) {
@@ -798,247 +737,115 @@ fn _stream_str_prefix(g, buf, t_start, t_len) {
     return 0;
 }
 
-# Is this pair-kind token still provisional — could a LONGER same-kind
-# opener at the same offset explain it away once more bytes arrive? A
-# buffer ending in `""` holds an empty string for the `"` rule, but the
-# next byte may be the third quote of a `"""` opener: comparing
-# min(opener, bytes available) catches an opener cut by the boundary.
-# Only openers strictly LONGER than the token count, so a genuine empty
-# string followed by a non-quote is settled. An opener fully present
-# but unclosed needs no help here: an unterminated pair runs to the end
-# of the buffer, and a token that reaches it is never settled. (Through
-# 2.5.1 the scanner fell back to the shorter rule — `""` plus a stray
-# quote — and the docstring in tests/corpus/python.py split, 1790
-# tokens vs 1637 at chunk 3. This comment described that fallback until
-# 2.9.1, and sat above the prefix helper rather than this function.)
-fn _stream_pair_provisional(g, buf, buf_len, kind, t_start, t_len) {
-    if ((kind != TK_STRING) && (kind != TK_COMMENT) && (kind != TK_PREPROCESSOR)) {
-        return 0;
-    }
-    if (kind == TK_STRING) {
-        var ppl = _stream_str_prefix(g, buf, t_start, t_len);
-        t_start = t_start + ppl;
-        t_len = t_len - ppl;
-    }
-    var rules = grammar_pair_rules(g);
-    var n = vec_len(rules);
-    var avail = buf_len - t_start;
-    var i = 0;
-    var prov = 0;
-    while (i < n) {
-        var r = vec_get(rules, i);
-        if (pair_rule_kind(r) == kind) {
-            var qstart = pair_rule_start(r);
-            var qslen = strlen(qstart);
-            if (qslen > t_len) {
-                var cmp = qslen;
-                if (cmp > avail) { cmp = avail; }
-                if (cmp > 0) {
-                    if (memeq(buf + t_start, qstart, cmp) == 1) { prov = 1; }
-                }
-            }
-        }
-        i = i + 1;
-    }
-    return prov;
-}
-
 # Returns 1 if the token at index `idx` of `temp_tb` (with src
 # bytes in `buf`) is definitively complete — i.e., its trailing
 # bytes are at a hard boundary (closing pair-rule marker, line
 # break, single-byte fallthrough) and so the token wouldn't
 # extend if more bytes arrived. Used by drain to decide whether
 # to commit the trailing token even though its end == buf_len.
-fn _stream_is_trailing_complete(g, buf, buf_len, temp_tb, idx) {
+# `prev0` is the byte before buf[0], -1 for none.
+fn _stream_is_trailing_complete(g, buf, buf_len, temp_tb, idx, prev0) {
     var kind    = tokenbuf_kind(temp_tb, idx);
     var t_start = tokenbuf_start(temp_tb, idx);
     var t_len   = tokenbuf_len(temp_tb, idx);
-    # Only pair-rule kinds get the trailing-complete pass.
-    # Everything else — operators / punctuation (longest-match
-    # tables), idents / keywords / numbers (extending bytes
-    # could change the token), whitespace (more whitespace
-    # could follow) — must wait. The cost of being wrong on
-    # an extending case is mis-tokenization at chunk boundaries,
-    # so we err on the side of conservatism: only the pair-rule
-    # case (close marker is at the tail; no further bytes can
-    # change this token's extent) is safe to commit early.
-    # Compose rules emit their END marker as a TK_PUNCTUATION
-    # span whose length equals the marker length. If the
-    # trailing token IS that close marker, the compose pair
-    # just emitted atomically — commit it. Without this,
-    # split-at-end-of-compose (e.g. chunk boundary right after
-    # `</style>`) would drop the close-marker token, leaving
-    # the body bytes already compacted but the compose pair
-    # incomplete from streaming's view. 2.2.1 fix; surfaced by
-    # the streaming.fcyr `html/compose-style` random-split
-    # case at split=29.
-    if (kind == TK_PUNCTUATION) {
-        var crules = grammar_compose_rules(g);
-        var cn = vec_len(crules);
-        var ci = 0;
-        while (ci < cn) {
-            var cr = vec_get(crules, ci);
-            var cendp = compose_rule_end(cr);
-            var celen = strlen(cendp);
-            if ((celen > 0) && (celen == t_len)) {
-                if (memeq(buf + t_start, cendp, celen) == 1) {
-                    return 1;
-                }
-            }
-            ci = ci + 1;
-        }
-        # Also check compose_fenced end markers — markdown's
-        # ` ``` ` close is emitted as TK_PUNCTUATION via the
-        # compose_fenced helper, same shape as compose. Without
-        # this, split-at-end-of-fenced-block would drop the
-        # close marker, leaving the body already compacted.
-        var cfrules = grammar_compose_fenced_rules(g);
-        var cfn = vec_len(cfrules);
-        var cfi = 0;
-        while (cfi < cfn) {
-            var cfr = vec_get(cfrules, cfi);
-            var cfendp = compose_fenced_rule_end(cfr);
-            var cfelen = strlen(cfendp);
-            if ((cfelen > 0) && (cfelen == t_len)) {
-                if (memeq(buf + t_start, cfendp, cfelen) == 1) {
-                    return 1;
-                }
-            }
-            cfi = cfi + 1;
-        }
-        return 0;
+    # Only a pair rule's closed token gets the trailing-complete pass,
+    # whatever kind it emits: its close marker is at the tail, and no
+    # further bytes can change its extent. Everything else — operators,
+    # names, numbers, whitespace, a line rule's text — can grow, so it
+    # waits: the cost of being wrong is a mis-tokenization at a chunk
+    # boundary.
+    # A line rule's token runs to its line break, whatever pair its
+    # first and last bytes spell: `--[[ a ]]` is a `--` comment where
+    # the grammar's `--` line rule comes first.
+    if (_stream_line_token(g, buf, buf_len, t_start, prev0) == 1) { return 0; }
+    var pb = _ds_prev_byte(buf, t_start, prev0);
+    # A prefixed string (`f"""…`): judge its pair-rule part (2.8.0).
+    var tpl = 0;
+    var traw = 0;
+    if (kind == TK_STRING) {
+        tpl = _stream_str_prefix(g, buf, t_start, t_len, pb);
+        traw = _stream_pre_raw;
     }
-    if ((kind == TK_STRING) || (kind == TK_COMMENT) || (kind == TK_PREPROCESSOR)) {
-        var rules = grammar_pair_rules(g);
-        var n = vec_len(rules);
-        # A prefixed string (`f"""…`): judge its pair-rule part (2.8.0).
-        var tpl = 0;
-        var traw = 0;
-        if (kind == TK_STRING) {
-            tpl = _stream_str_prefix(g, buf, t_start, t_len);
-            traw = _stream_pre_raw;
-        }
-        var t_start0 = t_start;
-        var t_len0 = t_len;
-        # A verbatim string (a raw symbol prefix, C#'s `@"…"`) closed on the
-        # buffer's last byte is not settled: a `"` next would double that
-        # quote and carry the string on (2.9.12).
-        if ((tpl > 0) && (traw == 1) && (t_start0 + t_len0 == buf_len)) {
-            if (_ds_sym_prefix(g, buf, buf_len, t_start0) > 0) { return 0; }
-        }
-        t_start = t_start + tpl;
-        t_len = t_len - tpl;
+    # A verbatim string (a raw symbol prefix, C#'s `@"…"`) closed on the
+    # buffer's last byte is not settled: a `"` next would double that
+    # quote and carry the string on (2.9.12). Only a plain `"…"` does.
+    var vbt = 0;
+    if ((tpl > 0) && (traw == 1) && (t_start + t_len == buf_len)) {
+        if (_ds_sym_prefix(g, buf, buf_len, t_start) > 0) { vbt = 1; }
+    }
+    t_start = t_start + tpl;
+    t_len = t_len - tpl;
+    if (tpl > 0) { pb = (0 - 1); }
 
-        # Find the rule that actually OPENED this token — the first
-        # same-kind pair rule whose start marker matches at t_start,
-        # mirroring the scanner's own first-match-wins order.
-        #
-        # Checking every same-kind rule instead (as this did through
-        # 2.3.5) lets a short rule vouch for a long rule's token.
-        # Python declares `"""` ahead of `"`; a docstring arriving as
-        # just its opener `"""` failed the triple-quote test
-        # (t_len 3 < slen+elen 6) and then PASSED the single-quote
-        # test — 3 >= 1+1, and the opener's last byte is `"`, which
-        # is that rule's end marker. The bare `"""` was committed as a
-        # finished string and the docstring body came back as idents:
-        # `tests/corpus/python.py` at chunk=3, 1790 tokens vs 1637.
-        var owner = 0;
-        var oi = 0;
-        while ((oi < n) && (owner == 0)) {
-            var r = vec_get(rules, oi);
-            if (pair_rule_kind(r) == kind) {
-                var startm = pair_rule_start(r);
-                var slen = strlen(startm);
-                if ((slen > 0) && (slen <= t_len)) {
-                    if (memeq(buf + t_start, startm, slen) == 1) { owner = r; }
-                }
-            }
-            oi = oi + 1;
-        }
+    # Find the rule that actually OPENED this token — the first
+    # same-kind pair rule whose start marker matches at t_start,
+    # mirroring the scanner's own first-match-wins order.
+    #
+    # Checking every same-kind rule instead (as this did through
+    # 2.3.5) lets a short rule vouch for a long rule's token.
+    # Python declares `"""` ahead of `"`; a docstring arriving as
+    # just its opener `"""` failed the triple-quote test
+    # (t_len 3 < slen+elen 6) and then PASSED the single-quote
+    # test — 3 >= 1+1, and the opener's last byte is `"`, which
+    # is that rule's end marker. The bare `"""` was committed as a
+    # finished string and the docstring body came back as idents:
+    # `tests/corpus/python.py` at chunk=3, 1790 tokens vs 1637.
+    #
+    # A LONGER same-kind opener that the buffer's end cuts short — `""`
+    # that the next byte makes a `"""` — is not this function's to
+    # rule out: both callers refuse a token that starts inside the
+    # marker window, which covers every opener with its prefix.
+    var owner = 0;
+    var oi = _stream_find_pair_rule(g, buf, t_start, t_len, kind, pb);
+    if (oi >= 0) { owner = vec_get(grammar_pair_rules(g), oi); }
+    if ((vbt == 1) && (owner != 0)) {
+        if (_ds_pair_is_quote(owner) == 1) { return 0; }
+    }
 
-        # Before trusting `owner`, make sure a LONGER same-kind
-        # opener could not match at this same offset once more bytes
-        # arrive. If the bytes we have are a proper prefix of some
-        # longer opener, this tokenization is provisional.
-        #
-        # `tests/corpus/python.py`: at the drain whose buffer ends
-        # `\n    ""`, the 3-byte `\"\"\"` opener cannot match on 2
-        # bytes, so the scanner falls to the 1-byte `\"` rule and
-        # emits a 2-byte EMPTY string. That token looks genuinely
-        # closed — `2 >= 1+1`, last byte is its own close marker — so
-        # it was committed and the docstring came back as
-        # `""` + body + `""`. One more byte makes it a `\"\"\"`
-        # opener instead.
-        #
-        # Testing exactly this (rather than a blanket "hold anything
-        # near the tail") keeps the 2.2.1 compose-close case working:
-        # that token is TK_PUNCTUATION and never reaches here.
-        if (_stream_pair_provisional(g, buf, buf_len, kind, t_start0, t_len0) == 1) {
-            return 0;
-        }
-
-        if (owner != 0) {
-            var ostartm = pair_rule_start(owner);
-            var oslen = strlen(ostartm);
-            var oendp = pair_rule_end(owner);
-            var oelen = strlen(oendp);
-            # Minimum-complete length is start + end. Without this,
-            # an opening `"` (slen=1) at a chunk boundary looks
-            # complete because its tail trivially matches the closing
-            # `"` (elen=1) — the same byte. Streaming would commit a
-            # 1-byte string; the real close on the next feed would
-            # then read as a SECOND opener. Caught by 2.1.4's
-            # fuzz/streaming.fcyr c/string-with-escape case.
-            if ((oelen > 0) && (t_len >= oslen + oelen)) {
-                if (memeq(buf + t_start + t_len - oelen, oendp, oelen) == 1) {
-                    # ...and the close marker must not itself be
-                    # ESCAPED. A buffer ending `"…\"` holds a string
-                    # the scanner left unterminated (the `\` eats the
-                    # `"`), yet its tail matches the close marker, so
-                    # through 2.5.1 it was committed as a finished
-                    # 19-byte string and the rest of the stream had
-                    # its quotes inverted — json / toml / csharp /
-                    # kotlin / php / swift corpora at the split right
-                    # after `\"`. The scanner applies escapes left to
-                    # right, so the marker is escaped exactly when an
-                    # ODD run of escape bytes sits before it inside
-                    # the body. 2.5.2 audit P1-3.
-                    var oesc = pair_rule_escape(owner);
-                    if (traw == 1) { oesc = 0; }
-                    var escaped = 0;
-                    if (oesc != 0) {
-                        var q = t_start + t_len - oelen;
-                        var body_lo = t_start + oslen;
-                        var erun = 0;
-                        while ((q > body_lo) && (load8(buf + q - 1) == oesc)) {
-                            erun = erun + 1;
-                            q = q - 1;
-                        }
-                        if ((erun & 1) == 1) { escaped = 1; }
+    if (owner != 0) {
+        var ostartm = pair_rule_start(owner);
+        var oslen = strlen(ostartm);
+        var oendp = pair_rule_end(owner);
+        var oelen = strlen(oendp);
+        # Minimum-complete length is start + end. Without this,
+        # an opening `"` (slen=1) at a chunk boundary looks
+        # complete because its tail trivially matches the closing
+        # `"` (elen=1) — the same byte. Streaming would commit a
+        # 1-byte string; the real close on the next feed would
+        # then read as a SECOND opener. Caught by 2.1.4's
+        # fuzz/streaming.fcyr c/string-with-escape case.
+        if ((oelen > 0) && (t_len >= oslen + oelen)) {
+            if (memeq(buf + t_start + t_len - oelen, oendp, oelen) == 1) {
+                # ...and the close marker must not itself be
+                # ESCAPED. A buffer ending `"…\"` holds a string
+                # the scanner left unterminated (the `\` eats the
+                # `"`), yet its tail matches the close marker, so
+                # through 2.5.1 it was committed as a finished
+                # 19-byte string and the rest of the stream had
+                # its quotes inverted — json / toml / csharp /
+                # kotlin / php / swift corpora at the split right
+                # after `\"`. The scanner applies escapes left to
+                # right, so the marker is escaped exactly when an
+                # ODD run of escape bytes sits before it inside
+                # the body. 2.5.2 audit P1-3.
+                var oesc = pair_rule_escape(owner);
+                if (traw == 1) { oesc = 0; }
+                var escaped = 0;
+                if (oesc != 0) {
+                    var q = t_start + t_len - oelen;
+                    var body_lo = t_start + oslen;
+                    var erun = 0;
+                    while ((q > body_lo) && (load8(buf + q - 1) == oesc)) {
+                        erun = erun + 1;
+                        q = q - 1;
                     }
-                    if (escaped == 0) { return 1; }
+                    if ((erun & 1) == 1) { escaped = 1; }
                 }
+                if (escaped == 0) { return 1; }
             }
-            # Owned by a pair rule but not closed — it can still grow.
-            return 0;
         }
-
-        # No pair rule owns it, so it came from a line rule (line
-        # comment) or the shebang default. There the LF is the
-        # unambiguous terminator: if the trailing token ends in LF,
-        # more bytes cannot extend it.
-        #
-        # This must not fire for pair tokens that merely contain a
-        # newline at the boundary — through 2.3.5 it did, and a block
-        # comment split right after a newline committed early.
-        # `tests/corpus/concept.css` at chunk=3 opens with `/*\n`:
-        # the pair test declined, then the bare-LF test committed a
-        # 3-byte "comment" and the remaining 341 bytes of the header
-        # were re-tokenized as CSS. The `owner != 0` early return
-        # above is what now keeps pair tokens out of this path.
-        if ((tpl == 0) && (t_len > 0) && (load8(buf + t_start + t_len - 1) == 10)) {
-            return 1;
-        }
+        # Owned by a pair rule but not closed — it can still grow.
+        return 0;
     }
     return 0;
 }
@@ -1046,19 +853,16 @@ fn _stream_is_trailing_complete(g, buf, buf_len, temp_tb, idx) {
 # Find which pair rule emitted a token at `[start, start+len)`
 # in `buf`. Used to detect what to look for when the trailing
 # token is a partial pair-rule open. Returns rule index, or -1
-# if no pair rule's start marker matches the leading bytes.
-fn _stream_find_pair_rule(g, buf, start, len, kind) {
+# if no pair rule opens there. `pb` is the byte before it, -1 for none
+# (a pair right after its string prefix included).
+fn _stream_find_pair_rule(g, buf, start, len, kind, pb) {
     var rules = grammar_pair_rules(g);
     var n = vec_len(rules);
     var i = 0;
     while (i < n) {
         var r = vec_get(rules, i);
-        if (pair_rule_kind(r) == kind) {
-            var startm = pair_rule_start(r);
-            var slen = strlen(startm);
-            if ((slen > 0) && (slen <= len)) {
-                if (memeq(buf + start, startm, slen) == 1) { return i; }
-            }
+        if ((len > 0) && (pair_rule_kind(r) == kind)) {
+            if (_ds_pair_opens(r, buf, start + len, start, pb) == 1) { return i; }
         }
         i = i + 1;
     }
@@ -1072,7 +876,12 @@ fn _stream_save_prev(s, buf, n) {
     var b2 = load64(s + 96);
     if (n >= 2) { b2 = load8(buf + n - 2); }
     store64(s + 216, b2);
-    store64(s + 96, load8(buf + n - 1));
+    # Nothing before it, and a byte order mark: still the input's start.
+    var b1 = load8(buf + n - 1);
+    if ((n == 3) && (load64(s + 96) == DS_PREV_START)) {
+        if (_ds_bom_at(buf, 3) == 1) { b1 = DS_PREV_BOM; }
+    }
+    store64(s + 96, b1);
     return 0;
 }
 
@@ -1086,9 +895,8 @@ fn _stream_scan_close(buf, buf_len, from, endp, elen, escape) {
     _stream_scan_stop = from;
     # Defensive: `elen <= 0` (empty / null close marker) would
     # cause the memeq check to vacuously succeed at `from`,
-    # producing a zero-length token. Pair-rule grammars
-    # shouldn't emit empty markers but the loader doesn't
-    # currently enforce it. Per FINDING-009, 2.0.4 audit.
+    # producing a zero-length token. The loader has rejected such a
+    # rule since 2.5.2. Per FINDING-009, 2.0.4 audit.
     if (elen <= 0) { return (0 - 1); }
     var j = from;
     while (j + elen <= buf_len) {
@@ -1101,6 +909,31 @@ fn _stream_scan_close(buf, buf_len, from, endp, elen, escape) {
     }
     _stream_scan_stop = j;
     return (0 - 1);
+}
+
+# 1 if a line rule, or the shebang at the input's start, takes the token at
+# buf[p]: both run before pairs, and run to the line break.
+fn _stream_line_token(g, buf, buf_len, p, prev0) {
+    if (_ds_try_line_rules(g, buf, buf_len, p, prev0) != 0) { return 1; }
+    if (_ds_prev_byte(buf, p, prev0) < 0) {
+        if (_ds_try_shebang(g, buf, buf_len, p) > 0) { return 1; }
+    }
+    return 0;
+}
+
+# Where a hold from offset `h` starts (-1: no hold). One inside a finished
+# group — a fence, or a shift in an open `((`, on a heredoc's opener line —
+# holds the whole group: committing up to it would leave the body without
+# the opener that makes it one.
+fn _stream_hold_at(h) {
+    if (h < 0) { return h; }
+    var k = 0;
+    while (k < _ds_grp_n) {
+        var lo = load64(_ds_grp_buf + k * 16);
+        if ((h > lo) && (h < load64(_ds_grp_buf + k * 16 + 8))) { return lo; }
+        k = k + 1;
+    }
+    return h;
 }
 
 # Drain tokens whose spans are fully present in the buffer.
@@ -1172,6 +1005,12 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
             wmode = 0;
         }
     }
+    # A heredoc line kept open by one string after another re-scans at each
+    # close or line break: only once the held bytes grew an eighth.
+    if ((wmode == 2) || ((wmode == 3) && (load64(s + 184) == VYK_HEREDOC_HOLD_MAX))) {
+        var hlast = load64(s + 176);
+        if ((hlast > 4096) && ((buf_len - load64(s + 144)) * 8 < hlast * 9)) { return 0; }
+    }
     if (wmode == 3) {
         var mk = load64(s + 112);
         var ml = strlen(mk);
@@ -1183,10 +1022,29 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
         while ((mq + ml <= buf_len) && (mfound == 0)) {
             if (load8(buf + mq) == load8(mk)) {
                 if (memeq(buf + mq, mk, ml) == 1) { mfound = 1; }
+                # An `end_blank` region's line break counts once the blank
+                # line after it is in; +176 is how far that has been read.
+                # Through 2.10.1 any line break did, and a region held whole
+                # (inside another, or its inner grammar not loaded) was
+                # scanned again at each of its lines.
+                if ((mfound == 1) && (mlead == 2)) {
+                    var bk = mq + 1;
+                    if (load64(s + 176) > bk) { bk = load64(s + 176); }
+                    while ((bk < buf_len) && (_ds_is_blank_cr(load8(buf + bk)) == 1)) { bk = bk + 1; }
+                    if (bk >= buf_len) {
+                        store64(s + 136, mq);
+                        store64(s + 176, bk);
+                        return 0;
+                    }
+                    if (load8(buf + bk) != 10) { mfound = 0; }
+                }
                 # A candidate that cannot be the close is passed for
                 # good: everything before it is in the buffer (2.9.1).
-                if ((mfound == 1) && (mlead != 0)) {
-                    if (_stream_at_line_lead(buf, mq, mlead) == 0) { mfound = 0; }
+                if ((mfound == 1) && (mlead != 0) && (mlead != 2)) {
+                    if (_stream_at_line_lead(buf, mq, mlead, load64(s + 176)) == 0) {
+                        mfound = 0;
+                        store64(s + 176, mq);
+                    }
                 }
                 if ((mfound == 1) && (mesc != 0)) {
                     if (_stream_escaped(buf, mq, mesc) == 1) { mfound = 0; }
@@ -1292,23 +1150,18 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
         var elen = strlen(endp);
         var escape = pair_rule_escape(rule);
         if (load64(s + 168) == 1) { escape = 0; }      # raw-prefixed string (2.8.0)
-        var startm = pair_rule_start(rule);
-        var slen = strlen(startm);
-        # Where the body starts: after the start marker AND a declared
-        # prefix (`f'''`, `b"""`). The clamps below used the marker alone,
-        # so with at most one body byte buffered `buf_len - (elen - 1)`
-        # fell inside the opener and the next scan matched the opener's
-        # own last quotes as the close: `f'''''hello'''` fed a byte at a
-        # time came back closed at 6 bytes (2.9.1 audit, reviewer B, F1).
-        var pbody = slen + _stream_str_prefix(g, buf, 0, buf_len);
+        # Never inside the opener: set past the start marker and a declared
+        # prefix (`f'''`, `b"""`) when the pair was pended, and only moved
+        # on from there (2.9.1 audit, reviewer B, F1).
         var resume = load64(s + 80);
-        if (resume < pbody) { resume = pbody; }
         var close_pos = _stream_scan_close(buf, buf_len, resume, endp, elen, escape);
         # A verbatim string goes on past a doubled quote (C#'s `""`, 2.9.12):
         # search on after it; a close on the buffer's last byte waits for the
         # next byte, unless the stream is finishing.
         var vbt = 0;
-        if ((load64(s + 168) == 1) && (_ds_sym_prefix(g, buf, buf_len, 0) > 0)) { vbt = 1; }
+        if ((load64(s + 168) == 1) && (_ds_pair_is_quote(rule) == 1)) {
+            if (_ds_sym_prefix(g, buf, buf_len, 0) > 0) { vbt = 1; }
+        }
         while ((vbt == 1) && (close_pos >= 0)) {
             var vce = close_pos + elen;
             vbt = 0;
@@ -1351,9 +1204,7 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
             # re-scanned on every drain: `x = "` + 1 MB of `\` in 64-byte
             # chunks took 31 s (2.9.12 audit, reviewer B). (The back-off
             # was the 2.5.2 fix for a split `\"`; the stop point keeps it.)
-            var new_resume = _stream_scan_stop;
-            if (new_resume < pbody) { new_resume = pbody; }
-            store64(s + 80, new_resume);
+            store64(s + 80, _stream_scan_stop);
             if (finishing == 1) {
                 var fin_before = tokenbuf_count(out_tb);
                 tokenbuf_push(out_tb, pair_rule_kind(rule), abs_offset, buf_len);
@@ -1378,11 +1229,27 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
     var temp_tb = load64(s + 88);
     if (temp_tb == 0) { return 0; }
     tokenbuf_reset(temp_tb);
+    # A stream finished before anything committed — one feed, the common
+    # use: every token of the scan is final and its offset is absolute, so
+    # it scans straight into `out_tb`, after what is there already.
+    var direct = 0;
+    var n0 = tokenbuf_count(out_tb);
+    if ((finishing == 1) && (abs_offset == 0) && (in_rg == 0)) {
+        direct = 1;
+        temp_tb = out_tb;
+    }
     var mid_stream = abs_offset;
     if (in_rg == 1) { mid_stream = load64(s + 272); }
+    var prev0 = DS_PREV_START;
+    if (mid_stream > 0) { prev0 = load64(s + 96); }
+    if ((prev0 == DS_PREV_START) && (finishing == 0) && (buf_len < 3)) {
+        # Perhaps the first bytes of a byte order mark: wait for the rest.
+        if (load8(buf) == 239) { return emitted; }
+    }
+    var max_marker = _stream_max_marker(g);
+    var num_la = _stream_num_lookahead(g);
     if (mid_stream > 0) {
-        _ds_not_file_start = 1;
-        _ds_buf_prev = load64(s + 96);
+        _ds_buf_prev = prev0;
         _ds_buf_prev2 = load64(s + 216);
     }
     _ds_hd_hold_from = (0 - 1);
@@ -1393,11 +1260,23 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
     _ds_cp_hold_scratch = 0;
     _ds_inl_last_start = (0 - 1);
     _ds_rg_from = (0 - 1);
-    _ds_grp_collect = 1;
+    # A finishing drain commits everything: it has no use for groups, and no
+    # marker window.
+    _ds_ar_win = 0;
+    if (finishing == 0) {
+        _ds_grp_collect = 1;
+        _ds_ar_win = max_marker;
+        if (num_la > max_marker) { _ds_ar_win = num_la; }
+    }
     _ds_rg_bias = in_rg;
     tokenize_with_grammar(g, buf, buf_len, temp_tb);
     _ds_rg_bias = 0;
     _ds_grp_collect = 0;
+    if (direct == 1) {
+        var dn = tokenbuf_count(out_tb);
+        if (dn > n0) { _stream_compact(s, buf, tokenbuf_start(out_tb, dn - 1) + tokenbuf_len(out_tb, dn - 1)); }
+        return emitted + dn - n0;
+    }
     var hd_hold = _ds_hd_hold_from;
     var hd_fast = _ds_hd_hold_fast;
     var hd_dpos = _ds_hd_hold_dpos;
@@ -1432,8 +1311,6 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
         # regressed). Now the scanner itself reports unresolved compose
         # openers (`_ds_cp_hold_from`) and every finished compose region
         # as a group, and there is nothing left for the window to break.
-        var max_marker = _stream_max_marker(g);
-        var num_la = _stream_num_lookahead(g);
         var grp_i = 0;
         var i = 0;
         var stop = 0;
@@ -1458,6 +1335,8 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
                 if ((t_start >= g_lo) && (t_start + t_len <= g_hi)) {
                     in_grp = 1;
                     safe = 1;
+                    # ...once no longer opener can claim its first byte.
+                    if (g_lo + max_marker > buf_len) { safe = 0; }
                 }
             }
             # ...and the whole marker window has to be in the buffer,
@@ -1469,12 +1348,6 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
             if ((in_grp == 0) && (t_start + max_marker > buf_len)) { safe = 0; }
             # A number the next bytes could still extend (`1` + `.5`).
             if ((in_grp == 0) && (t_kind == TK_NUMBER) && (t_start + t_len + num_la > buf_len)) { safe = 0; }
-            # A pair token a longer opener could still claim is not
-            # settled either, no matter where it ends — this is the
-            # path that actually committed python's stray `""`.
-            if ((in_grp == 0) && (_stream_pair_provisional(g, buf, buf_len, t_kind, t_start, t_len) == 1)) {
-                safe = 0;
-            }
             if (safe == 1) { commit_count = i + 1; }
             if (safe == 0) { stop = 1; }
             i = i + 1;
@@ -1483,20 +1356,30 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
         # the marker window, where a longer opener may still claim it:
         # markdown's `` `` `` is a closed empty code span until a third
         # backtick makes it a fence (2.8.0; `prefix_hold` used to undo it).
-        if ((commit_count < n_temp) && (n_temp > 0)) {
+        # Nor past a number still waiting on its next bytes, which may take
+        # the token's own: where `-…-` is a pair, `2024-01-` is `2024` and a
+        # closed pair until `02` makes it a date.
+        if (commit_count == n_temp - 1) {
             if (tokenbuf_start(temp_tb, n_temp - 1) + max_marker <= buf_len) {
-                if (_stream_is_trailing_complete(g, buf, buf_len, temp_tb, n_temp - 1) == 1) {
+                if (_stream_is_trailing_complete(g, buf, buf_len, temp_tb, n_temp - 1, prev0) == 1) {
                     commit_count = n_temp;
                 }
             }
         }
     }
+    var cp_opener = cp_hold;
+    cp_hold = _stream_hold_at(cp_hold);
+    hd_hold = _stream_hold_at(hd_hold);
     # Compose hold (2.8.0): nothing from an unresolved compose opener on
     # commits until it resolves, finish, or VYK_COMPOSE_HOLD_MAX — or,
     # for a region with an inner grammar, region mode takes it (below).
+    # An inline literal is one token, which no drain can commit in part:
+    # like a pair's string, only VYK_STREAM_CAP bounds it.
+    var cp_max = VYK_COMPOSE_HOLD_MAX;
+    if (cp_scratch == 1) { cp_max = VYK_STREAM_CAP; }
     if ((finishing == 0) && (cp_hold >= 0)) {
-        if (buf_len - cp_hold > VYK_COMPOSE_HOLD_MAX) { store64(s + 280, 1); }
-        if (buf_len - cp_hold <= VYK_COMPOSE_HOLD_MAX) {
+        if (buf_len - cp_hold > cp_max) { store64(s + 280, 1); }
+        if (buf_len - cp_hold <= cp_max) {
             cp_applied = 1;
             var cp_done = 0;
             while ((commit_count > 0) && (cp_done == 0)) {
@@ -1534,8 +1417,7 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
     if ((in_rg == 0) && (cp_applied == 1) && (hd_applied == 0) && (rg_from == cp_hold)) {
         # The opener is final once every marker that could claim its first
         # byte instead is in the buffer, as for any token (the window).
-        var rg_mm = _stream_max_marker(g);
-        if ((commit_count < n_temp) && (cp_hold + rg_mm <= buf_len)) {
+        if ((commit_count < n_temp) && (cp_hold + max_marker <= buf_len)) {
             if (tokenbuf_start(temp_tb, commit_count) == cp_hold) {
                 rg_enter = 1;
                 if (rg_body > cp_hold) {
@@ -1551,8 +1433,8 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
         # past it (the window, a number's lookahead), entry waits: re-scan
         # at the next drain, a few bytes on. The end-marker watch would
         # hold the whole body again.
-        var rg_la = _stream_num_lookahead(g);
-        if (rg_mm > rg_la) { rg_la = rg_mm; }
+        var rg_la = num_la;
+        if (max_marker > rg_la) { rg_la = max_marker; }
         if ((rg_enter == 0) && (cp_hold + rg_la > buf_len)) { cp_mode = 0; }
     }
     # Count what actually landed, not what we attempted.
@@ -1577,6 +1459,7 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
     if (rg_enter == 1) {
         _stream_region_end(s);
         _stream_compact(s, buf, rg_body);
+        store64(s + 248, load64(s + 96));
         store64(s + 224, rg_kind);
         store64(s + 232, rg_inner);
         store64(s + 240, rg_end);
@@ -1588,37 +1471,34 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
     var new_pending = (0 - 1);
     var new_raw = 0;
     var new_resume2 = 0;
-    if ((finishing == 0) && (commit_count < n_temp) && (n_temp > 0)) {
-        var partial = commit_count;
-        var p_kind  = tokenbuf_kind(temp_tb, partial);
-        var p_start = tokenbuf_start(temp_tb, partial);
-        var p_len   = tokenbuf_len(temp_tb, partial);
-        # Under a compose hold the token at the hold point may be the
-        # outer grammar's reading of an undecided opener (a fence read
-        # as inline code): never pend it, or the pending fast path would
-        # bypass the compose decision.
-        var hold_overlaps = cp_applied;
-        # Don't pin a pending rule while a LONGER same-kind opener
-        # could still claim these bytes. `_stream_find_pair_rule`
-        # only considers rules whose start marker fits inside the
-        # partial token, so a lone trailing `\"` matches Python's
-        # 1-byte `\"` rule even when the real opener is `\"\"\"`. The
-        # next drain then took the pending fast path, found a close
-        # one byte later, and emitted a 2-byte EMPTY string —
-        # `tests/corpus/python.py`'s docstring came back as
-        # `""` + body + `""`. This is the path that actually did it;
-        # the commit loop never got a say.
-        #
-        # Leaving pending unset just means the bytes stay buffered
-        # and get re-tokenized next drain, which is what we want.
-        var pending_ambiguous = _stream_pair_provisional(g, buf, buf_len, p_kind, p_start, p_len);
-        # Never pend a pair token that is ALREADY CLOSED. The
-        # marker window can hold a complete token back from this
-        # drain's commit list; without this check the pending logic
-        # read that complete token as a partial OPEN and set
-        # `scan_resume` to its full length — i.e. past its own close
-        # marker. The next drain then scanned from beyond the close
-        # and matched the NEXT quote instead.
+    if ((finishing == 0) && (commit_count < n_temp)) {
+        var p_kind  = tokenbuf_kind(temp_tb, commit_count);
+        var p_start = tokenbuf_start(temp_tb, commit_count);
+        var p_len   = tokenbuf_len(temp_tb, commit_count);
+        # A pair of any kind: one left out is re-scanned at every drain until
+        # it closes. Not under a compose hold: the token at the hold point may
+        # be the outer grammar's reading of an undecided opener (a fence read
+        # as inline code), and the pending fast path would bypass the compose
+        # decision.
+        var pend = 0;
+        if (cp_applied == 0) { pend = 1; }
+        # Nor a token that starts inside the marker window: its opener is
+        # not settled. Python's `""` at a feed's end may be the start of a
+        # `"""`; pinned to the `"` rule it closed one byte later, and the
+        # docstring in tests/corpus/python.py came back as `""`, its text,
+        # `""`. Markdown's `` `` `` is inline code until a third backtick
+        # makes it a fence.
+        if (p_start + max_marker > buf_len) { pend = 0; }
+        # Nor an inline literal (ADR 0030) the scan has closed: its first
+        # bytes may be a pair's start — Lua's `--[==[…]==]` read as an
+        # open `--` comment pended to the end of its line.
+        if (p_start == inl_closed) { pend = 0; }
+        # Nor a token that is ALREADY CLOSED. The marker window can hold a
+        # complete token back from this drain's commit list; without this
+        # check the pending logic read that complete token as a partial
+        # OPEN and set `scan_resume` to its full length — i.e. past its
+        # own close marker. The next drain then scanned from beyond the
+        # close and matched the NEXT quote instead.
         #
         # `tests/corpus/concept.rb`: ruby's `=begin` block-comment
         # marker makes max_marker 6, so a complete `'+'` sitting
@@ -1626,55 +1506,53 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
         # past the closing quote at index 2, and the string ran on to
         # the next `'` 45 bytes later — swallowing
         # `then @pos += 1; return Token.new(PLUS,   `.
-        if (_stream_is_trailing_complete(g, buf, buf_len, temp_tb, partial) == 1) {
-            pending_ambiguous = 1;
+        if (pend == 1) {
+            if (_stream_is_trailing_complete(g, buf, buf_len, temp_tb, commit_count, prev0) == 1) { pend = 0; }
         }
-        # Nor a token that starts inside the marker window: its opener is
-        # not settled — markdown's `` `` `` at a feed's end is inline code
-        # until a third backtick makes it a fence (2.8.0; `prefix_hold`
-        # used to cover this one case for compose grammars).
-        if (p_start + _stream_max_marker(g) > buf_len) {
-            pending_ambiguous = 1;
+        # Nor a line rule's token: line rules run before pairs (note 002),
+        # so a `--` comment whose text begins `--[[` is no open `--[[`
+        # pair — pending it ran the comment on to `]]` (2.9.12 audit,
+        # reviewer D).
+        if (pend == 1) {
+            if (_stream_line_token(g, buf, buf_len, p_start, prev0) == 1) { pend = 0; }
         }
-        # Nor an inline literal (ADR 0030) the scan has closed: its first
-        # bytes may be a pair's start — Lua's `--[==[…]==]` read as an
-        # open `--` comment pended to the end of its line.
-        if (p_start == inl_closed) { pending_ambiguous = 1; }
         # Nor a verbatim string closed on the buffer's last byte (2.9.12): it
         # is closed, and whether it goes on is the next byte's to say — a
         # re-scan, not a search for a close. Closed when its quotes, after
         # the prefix, are even in number: the opener, each `""`, the close.
-        if ((pending_ambiguous == 0) && (p_kind == TK_STRING) && (p_start + p_len == buf_len)) {
-            var vpl = _ds_sym_prefix(g, buf, buf_len, p_start);
+        var vb_closed = 0;
+        if ((pend == 1) && (p_kind == TK_STRING) && (p_start + p_len == buf_len)) {
+            # A pair rule that opens at the prefix's own bytes owns them.
+            var vpl = 0;
+            if (_stream_find_pair_rule(g, buf, p_start, p_len, TK_STRING, _ds_prev_byte(buf, p_start, prev0)) < 0) {
+                vpl = _ds_sym_prefix(g, buf, buf_len, p_start);
+            }
+            var vri = (0 - 1);
             if ((vpl > 0) && (_ds_sym_raw == 1)) {
+                vri = _stream_find_pair_rule(g, buf, p_start + vpl, p_len - vpl, TK_STRING, (0 - 1));
+            }
+            if (vri >= 0) {
+                if (_ds_pair_is_quote(vec_get(grammar_pair_rules(g), vri)) == 0) { vri = (0 - 1); }
+            }
+            if (vri >= 0) {
                 var vq = 0;
                 var vk = p_start + vpl;
                 while (vk < p_start + p_len) {
                     if (load8(buf + vk) == 34) { vq = vq + 1; }
                     vk = vk + 1;
                 }
-                if ((vq % 2) == 0) { pending_ambiguous = 1; }
+                if ((vq % 2) == 0) { vb_closed = 1; }
             }
         }
-        # Nor a line rule's token: line rules run before pairs (note 002),
-        # so a `--` comment whose text begins `--[[` is no open `--[[`
-        # pair — pending it ran the comment on to `]]` (2.9.12 audit,
-        # reviewer D).
-        if (pending_ambiguous == 0) {
-            var lprev = (0 - 1);
-            if (p_start > 0) { lprev = load8(buf + p_start - 1); }
-            if ((p_start == 0) && (mid_stream > 0)) { lprev = load64(s + 96); }
-            if (_ds_try_line_rules(g, buf, buf_len, p_start, lprev) != 0) { pending_ambiguous = 1; }
-        }
-        if ((hold_overlaps == 0) && (pending_ambiguous == 0) &&
-          ((p_kind == TK_STRING) || (p_kind == TK_COMMENT) || (p_kind == TK_PREPROCESSOR))) {
-            var rule_idx = _stream_find_pair_rule(g, buf, p_start, p_len, p_kind);
+        if (pend == 1) {
+            var ppb = _ds_prev_byte(buf, p_start, prev0);
+            var rule_idx = _stream_find_pair_rule(g, buf, p_start, p_len, p_kind, ppb);
             var p_pl = 0;
             if ((rule_idx < 0) && (p_kind == TK_STRING)) {
-                p_pl = _stream_str_prefix(g, buf, p_start, p_len);
+                p_pl = _stream_str_prefix(g, buf, p_start, p_len, ppb);
                 if (p_pl > 0) {
                     new_raw = _stream_pre_raw;
-                    rule_idx = _stream_find_pair_rule(g, buf, p_start + p_pl, p_len - p_pl, p_kind);
+                    rule_idx = _stream_find_pair_rule(g, buf, p_start + p_pl, p_len - p_pl, p_kind, (0 - 1));
                 }
             }
             if (rule_idx >= 0) {
@@ -1702,6 +1580,7 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
                         new_resume2 = new_resume2 - 1;
                     }
                 }
+                if (vb_closed == 1) { new_resume2 = p_len - elen_r; }
                 if (new_resume2 < p_pl + slen_r) { new_resume2 = p_pl + slen_r; }
             }
         }
@@ -1717,6 +1596,14 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
     # Arm the heredoc watch (fast path at the top of this function) when
     # this drain held for a terminator that has not arrived. Offsets are
     # rebased past the bytes about to be compacted away.
+    # Of a compose hold and a heredoc hold past it, the first is the one to
+    # wait for: nothing after it commits before it resolves. Through 2.10.1
+    # the heredoc's was watched, and each one that came and went scanned the
+    # held fence again.
+    if ((hd_applied == 1) && (cp_applied == 1)) {
+        if (cp_hold < hd_hold) { hd_applied = 0; }
+        if (cp_hold >= hd_hold) { cp_applied = 0; }
+    }
     if (hd_applied == 1) {
         # A delimiter that quote removal rewrote (`<<"E"OF`, `<<E\OF`) is
         # not in the buffer: copy it — at most DS_HD_DELIM_MAX bytes —
@@ -1743,11 +1630,12 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
             store64(s + 136, hd_body - consumed);
             store64(s + 176, hd_body - consumed);
         }
-        if ((hd_armed == 0) && (hd_fast != 3)) {
+        if ((hd_armed == 0) && (hd_fast != 3) && (hd_fast != 4)) {
             # Mode 2: only a line break after the bytes already seen can
             # change the verdict. (Also when a mode-1 watch could not be
             # armed: through 2.9.0 that hold got no watch at all.)
             store64(s + 104, 2);
+            store64(s + 176, buf_len - hd_hold);
             store64(s + 136, buf_len - consumed);
         }
         if (hd_fast == 3) {
@@ -1757,6 +1645,7 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
             store64(s + 112, _ds_hd_hold_marker);
             store64(s + 200, 0);
             store64(s + 208, _ds_hd_hold_esc);
+            store64(s + 176, buf_len - hd_hold);
             var hmr = (buf_len - consumed) - (strlen(_ds_hd_hold_marker) - 1);
             if (hmr < hd_hold - consumed) { hmr = hd_hold - consumed; }
             store64(s + 136, hmr);
@@ -1764,14 +1653,23 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
         store64(s + 144, hd_hold - consumed);
         store64(s + 184, VYK_HEREDOC_HOLD_MAX);
     }
-    if ((cp_applied == 1) && (hd_applied == 0)) {
+    if (cp_applied == 1) {
         # Compose hold watch (2.8.0): mode 2 waits for a line break (a
         # fence's info line), 3 for the closing marker anywhere in the new
         # bytes — backed off by its length less one, in case it straddles
         # this feed's end — 4 for finish (a region with no `end_before`).
         var cpl = buf_len - consumed;
+        # An opener on a heredoc's line: once it closes, that line still has
+        # to end. So wait for a line break, and as for a line kept open by
+        # strings (above) — each close may open the next region.
+        var cp_grown = 0;
+        if ((cp_mode == 3) && (cp_hold < cp_opener)) {
+            cp_mode = 2;
+            cp_grown = buf_len - cp_hold;
+        }
         store64(s + 104, cp_mode);
         if (cp_mode == 2) { store64(s + 136, cpl); }
+        store64(s + 176, cp_grown);
         # An inline literal's closer (ADR 0030) is scanner scratch: watch
         # the stream's own copy of it (+192, shared with mode 1's
         # delimiter copy — one watch at a time), or not at all.
@@ -1795,11 +1693,20 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
             store64(s + 200, cp_lead);
             store64(s + 208, 0);
             var cpr = cpl - (strlen(cp_marker) - 1);
+            if (cp_lead == 2) {
+                # From a line break only blanks follow so far.
+                var cpb = buf_len;
+                while ((cpb > cp_hold) && (_ds_is_blank_cr(load8(buf + cpb - 1)) == 1)) { cpb = cpb - 1; }
+                if ((cpb > cp_hold) && (load8(buf + cpb - 1) == 10)) {
+                    cpr = cpb - 1 - consumed;
+                    store64(s + 176, cpl);
+                }
+            }
             if (cpr < cp_hold - consumed) { cpr = cp_hold - consumed; }
             store64(s + 136, cpr);
         }
         store64(s + 144, cp_hold - consumed);
-        store64(s + 184, VYK_COMPOSE_HOLD_MAX);
+        store64(s + 184, cp_max);
     }
     # Arm the run watch: exactly one token is left, it reaches the end of
     # the buffer, and nothing else is watching.
@@ -1830,7 +1737,7 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
                 # A shebang line runs to its line break as a line rule does
                 # (2.9.12 audit, reviewer B: `#!` + 1 MB in 64-byte chunks
                 # took 11 s).
-                if ((rcls == 0) && (mid_stream == 0) && (lt_s == 0) && (lt_l >= VYK_RUN_WATCH_MIN)) {
+                if ((rcls == 0) && (prev0 < 0) && (lt_s == 0) && (lt_l >= VYK_RUN_WATCH_MIN)) {
                     if ((tokenbuf_kind(temp_tb, n_temp - 1) == TK_PREPROCESSOR) && (grammar_shebang_on(g) == 1)) {
                         if ((load8(buf) == 35) && (load8(buf + 1) == 33)) { rcls = 1; }
                     }
@@ -1855,21 +1762,30 @@ fn _stream_compact(s, buf, n) {
         # A region's first body commit: the body has no bytes before it, as
         # a single feed's nested scan of it sees — not the opener's (2.9.12
         # audit, reviewer B).
-        if (load64(s + 272) == 0) { store64(s + 96, (0 - 1)); }
+        if (load64(s + 272) == 0) { store64(s + 96, DS_PREV_START); }
     }
     _stream_save_prev(s, buf, n);
+    # The two ranges may overlap, so no memcpy; and no memmove, which the
+    # stdlib has only since cyrius 6.7.19: the bundle must compile with the
+    # toolchain a consumer pins.
     var len = load64(s + 8);
     var k = n;
-    var dst = 0;
     while (k < len) {
-        store8(buf + dst, load8(buf + k));
-        dst = dst + 1;
+        store8(buf + k - n, load8(buf + k));
         k = k + 1;
     }
     store64(s + 8, len - n);
     store64(s + 48, load64(s + 48) + n);
     if (load64(s + 224) != 0) {
-        store64(s + 256, load64(s + 256) - n);
+        # Not below 0, the same as "from the start": an offset that no search
+        # moves on would count the bytes committed, and a document's edit
+        # would find its state equal to no checkpoint's again.
+        var rf = load64(s + 256) - n;
+        if (rf < 0) { rf = 0; }
+        store64(s + 256, rf);
+        var rb = load64(s + 264) - n;
+        if (rb < 0) { rb = 0; }
+        store64(s + 264, rb);
         store64(s + 272, load64(s + 272) + n);
     }
     return 0;
@@ -1886,8 +1802,15 @@ fn _stream_compact(s, buf, n) {
 # grammar. Until then the body drains no further than the earliest
 # place the marker could still start: those bytes may not be body.
 
-# Leave region mode, and the inner grammar's watches and pending pair.
+# Leave region mode, and the inner grammar's watches and pending pair. The
+# outer grammar looks back at bytes, not at the body's start: what a body of
+# one byte, or of a byte order mark alone, left as "nothing before" goes back
+# to the bytes that were there (2.10.2).
 fn _stream_region_end(s) {
+    if ((load64(s + 224) != 0) && (load64(s + 272) > 0)) {
+        if (load64(s + 272) == 1) { store64(s + 216, load64(s + 248)); }
+        if (load64(s + 96) == DS_PREV_BOM) { store64(s + 96, 191); }
+    }
     store64(s + 72, (0 - 1));
     store64(s + 80, 0);
     store64(s + 168, 0);
@@ -1934,12 +1857,14 @@ fn _stream_region_drain(s, out_tb) {
         while ((bgo == 1) && (q < len)) {
             if (load8(buf + q) == 10) {
                 var bk = q + 1;
+                if (load64(s + 264) > bk) { bk = load64(s + 264); }
                 while ((bk < len) && (_ds_is_blank_cr(load8(buf + bk)) == 1)) { bk = bk + 1; }
                 if ((bk < len) && (load8(buf + bk) == 10)) {
                     found = q;
                     bgo = 0;
                 }
                 if (bk >= len) {
+                    store64(s + 264, bk);
                     bl = q;
                     bgo = 0;
                 }
@@ -1990,8 +1915,7 @@ fn _stream_region_drain(s, out_tb) {
 
 # Mark the stream as finished and emit every remaining token
 # into `out_tb`. After finish, feed returns VYK_ERR_FINISHED;
-# drain becomes a no-op (cursor == buf_len after the final
-# compaction).
+# drain becomes a no-op.
 fn tokenize_stream_finish(s, out_tb) {
     if (s == 0) { return 0; }
     if (load64(s + 32) == 1) { return 0; }
@@ -2014,17 +1938,16 @@ var STREAM_STATE_SIZE = 208;
 fn _stream_reset(s) {
     store64(s + 8, 0);
     store64(s + 32, 0);
-    store64(s + 40, 0);
     store64(s + 48, 0);
     store64(s + 64, 0);
     var off = 72;
-    while (off <= 272) {
+    while (off < 72 + STREAM_STATE_SIZE) {
         if ((off != 88) && (off != 192)) { store64(s + off, 0); }
         off = off + 8;
     }
     store64(s + 72, (0 - 1));
-    store64(s + 96, (0 - 1));
-    store64(s + 216, (0 - 1));
+    store64(s + 96, DS_PREV_START);
+    store64(s + 216, DS_PREV_START);
     store64(s + 280, 0);
     store64(s + 288, 0);
     tokenbuf_reset(load64(s + 56));
@@ -2041,7 +1964,7 @@ fn _stream_state_ok(s) {
 
 fn _stream_state_save(s, dst) {
     var off = 72;
-    while (off <= 272) {
+    while (off < 72 + STREAM_STATE_SIZE) {
         store64(dst + off - 72, load64(s + off));
         off = off + 8;
     }
@@ -2050,7 +1973,7 @@ fn _stream_state_save(s, dst) {
 
 fn _stream_state_load(s, src) {
     var off = 72;
-    while (off <= 272) {
+    while (off < 72 + STREAM_STATE_SIZE) {
         if ((off != 88) && (off != 192)) { store64(s + off, load64(src + off - 72)); }
         off = off + 8;
     }
@@ -2168,7 +2091,7 @@ fn tokenize_stream_next(s) {
 fn _stream_cur_ok(s) {
     if (s == 0) { return 0; }
     if (load64(s + 56) == 0) { return 0; }
-    if (load64(s + 64) <= 0) { return 0; }
+    if (load64(s + 64) <= load64(s + 288)) { return 0; }    # none yet, or dropped
     return 1;
 }
 
@@ -2206,7 +2129,9 @@ fn tokenize_stream_len(s) {
 # staging stays within about twice its undropped tokens.
 # Either way `_next` continues where it was. Returns how many
 # tokens this call dropped: 0, a no-op, if none were iterated past
-# since the last call.
+# since the last call. The current token is one of them: read it before
+# this call, for after it `_kind` / `_start` / `_len` return 0 until the
+# next `_next`.
 fn tokenize_stream_discard_consumed(s) {
     if (s == 0) { return 0; }
     var staging = load64(s + 56);
@@ -2297,7 +2222,6 @@ fn tokenize_stream_free(s) {
     store64(s + 16, 0);
     store64(s + 24, 0);
     store64(s + 32, 0);
-    store64(s + 40, 0);
     store64(s + 48, 0);
     store64(s + 56, 0);   # staging_tb (2.0.2)
     store64(s + 64, 0);   # next_idx

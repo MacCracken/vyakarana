@@ -1,0 +1,566 @@
+# vyakarana — grammars a consumer could write (2.10.2)
+#
+# `grammar_load` accepts any grammar file whose rules are well formed, and
+# the stream's contract — any chunking gives one feed's tokens — is for
+# each. The bundled grammars cannot test that alone: no two of their
+# markers overlap in the ways that broke it. A `--` line rule beside a
+# `--[[` pair, a prefixed string that `'` closes, a `<<<` no operator is as
+# long as, a fence on a heredoc's opener line: each lost tokens at some
+# split through 2.10.1, and no gate could fail on it.
+#
+# So: pairs of small random grammars, their markers grown from one another
+# over a few bytes, every rule type and most `[defaults]` keys, written to
+# a file and loaded by the public entry. The first one tokenizes texts made
+# of its own markers. Each text's tokens must tile it, and be the same fed
+# 1, 2 and 3 bytes at a time and in two parts, split at a few offsets.
+#
+# A case is numbered and seeds itself, so a failure repeats: it prints the
+# case, both grammars and the text. Built by hand, the harness takes the
+# first case to run and the one to stop before — `build/cg 145 146` for one
+# case, `build/cg 50000 60000` for others. The cases run in a child, so
+# that a crash or a hang is reported with its case too.
+#
+# Two shapes the drain gets wrong are not generated: a heredoc `start` that
+# begins with `(`, and an operator with a line break inside it beside a
+# heredoc rule.
+
+include "src/token.cyr"
+include "src/grammar.cyr"
+include "src/tokenize.cyr"
+
+var CG_FIRST = 29000;       # the cases: pairs of grammars
+var CG_LAST = 43000;
+var CG_TEXTS = 8;           # texts for each
+
+# ── Random bytes ─────────────────────────────
+
+var _cg_x = 0;
+
+# 0 .. n - 1.
+fn _cg_rnd(n) {
+    _cg_x = _cg_x * 6364136223846793005 + 1442695040888963407;
+    return ((_cg_x >> 33) & 0x7FFFFFFF) % n;
+}
+
+# 1 in `pct` cases of a hundred.
+fn _cg_p(pct) {
+    if (_cg_rnd(100) < pct) { return 1; }
+    return 0;
+}
+
+# ── Markers ──────────────────────────────────
+
+var _cg_abc = 0;            # the case's bytes: `_cg_nabc` of them
+var _cg_nabc = 0;
+var _cg_mk = 0;             # its markers so far, 16 bytes each, NUL-terminated
+var _cg_nmk = 0;
+var CG_MARKS = 64;
+var _cg_hd = 0;             # a heredoc's start among them, 0 = none
+var _cg_bang = 0;           # 1 if the first grammar has the `#!` line
+
+fn _cg_byte() { return load8(_cg_abc + _cg_rnd(_cg_nabc)); }
+
+# A marker of 1 to 6 bytes: half the time a copy, a longer or a shorter
+# version of an earlier one, or two of them joined.
+fn _cg_mark() {
+    var m = _cg_mk + (_cg_nmk % CG_MARKS) * 16;
+    var n = 0;
+    if ((_cg_nmk > 0) && (_cg_p(55) == 1)) {
+        var src = _cg_mk + _cg_rnd(_cg_nmk) * 16;
+        n = strlen(src);
+        memcpy(m, src, n);
+        if ((n > 1) && (_cg_p(25) == 1)) { n = n - 1; }
+        if ((n < 4) && (_cg_p(20) == 1)) {
+            src = _cg_mk + _cg_rnd(_cg_nmk) * 16;
+            memcpy(m + n, src, strlen(src));
+            n = n + strlen(src);
+        }
+        if (_cg_p(45) == 1) {
+            store8(m + n, _cg_byte());
+            n = n + 1;
+        }
+        if (n > 6) { n = 6; }
+    }
+    if (n == 0) {
+        n = 1 + _cg_rnd(3);
+        var i = 0;
+        while (i < n) {
+            store8(m + i, _cg_byte());
+            i = i + 1;
+        }
+    }
+    store8(m + n, 0);
+    if (_cg_nmk < CG_MARKS - 1) { _cg_nmk = _cg_nmk + 1; }
+    return m;
+}
+
+# ── Grammar text ─────────────────────────────
+
+var _cg_t = 0;              # the text being written
+var _cg_n = 0;
+
+fn _cg_put(s) {
+    var n = strlen(s);
+    memcpy(_cg_t + _cg_n, s, n + 1);
+    _cg_n = _cg_n + n;
+    return 0;
+}
+
+fn _cg_put1(b) {
+    store8(_cg_t + _cg_n, b);
+    _cg_n = _cg_n + 1;
+    store8(_cg_t + _cg_n, 0);
+    return 0;
+}
+
+# `s` as a quoted string value.
+fn _cg_str(s) {
+    _cg_put1(34);
+    var i = 0;
+    while (load8(s + i) != 0) {
+        var b = load8(s + i);
+        if ((b == 34) || (b == 92) || (b == 10)) { _cg_put1(92); }
+        if (b == 10) { b = 110; }
+        _cg_put1(b);
+        i = i + 1;
+    }
+    _cg_put1(34);
+    return 0;
+}
+
+fn _cg_kv(key, s) {
+    _cg_put(key);
+    _cg_put(" = ");
+    _cg_str(s);
+    _cg_put1(10);
+    return 0;
+}
+
+# `key = true`, in `pct` cases of a hundred.
+fn _cg_flag(key, pct) {
+    if (_cg_p(pct) == 0) { return 0; }
+    _cg_put(key);
+    _cg_put(" = true\n");
+    return 1;
+}
+
+# `key = [...]` of 1 to `max` markers, the longest first.
+fn _cg_list(key, max) {
+    _cg_put(key);
+    _cg_put(" = [");
+    var from = _cg_nmk;
+    var n = 1 + _cg_rnd(max);
+    while (n > 0) {
+        _cg_mark();
+        n = n - 1;
+    }
+    var len = 6;
+    var sep = 0;
+    while (len > 0) {
+        var i = from;
+        while (i < _cg_nmk) {
+            if (strlen(_cg_mk + i * 16) == len) {
+                if (sep == 1) { _cg_put(", "); }
+                _cg_str(_cg_mk + i * 16);
+                sep = 1;
+            }
+            i = i + 1;
+        }
+        len = len - 1;
+    }
+    _cg_put("]\n");
+    return 0;
+}
+
+fn _cg_kind(k) {
+    if (k == 0) { return "string"; }
+    if (k == 1) { return "comment"; }
+    if (k == 2) { return "preprocessor"; }
+    if (k == 3) { return "ident"; }
+    return "operator";
+}
+
+# A string's marker, half the time a plain quote.
+fn _cg_quote() {
+    var q = _cg_rnd(6);
+    if (q == 0) { return "\""; }
+    if (q == 1) { return "'"; }
+    if (q == 2) { return "`"; }
+    return _cg_mark();
+}
+
+# One rule. `kind` is the case's favourite: rules of one kind are the ones
+# the drain can mistake for one another.
+fn _cg_rule(kind, inner) {
+    var k = kind;
+    if (_cg_p(35) == 1) { k = _cg_rnd(5); }
+    var t = _cg_rnd(13);
+    _cg_put("[[rules]]\n");
+    if (t < 3) {
+        _cg_kv("match", "line");
+        _cg_kv("kind", _cg_kind(k));
+        _cg_kv("start", _cg_mark());
+        if (_cg_p(25) == 1) { _cg_kv("start_after", _cg_mark()); }
+        if (_cg_p(15) == 1) { _cg_kv("followed_by", _cg_mark()); }
+        if (_cg_p(15) == 1) { _cg_kv("not_followed_by", _cg_mark()); }
+        return 0;
+    }
+    if (t < 7) {
+        _cg_kv("match", "pair");
+        _cg_kv("kind", _cg_kind(k));
+        var m = 0;
+        if (k == 0) { m = _cg_quote(); }
+        if (k != 0) { m = _cg_mark(); }
+        _cg_kv("start", m);
+        if (_cg_p(50) == 0) { m = _cg_mark(); }
+        _cg_kv("end", m);
+        if (_cg_p(40) == 1) { _cg_kv("escape", "\\"); }
+        if (_cg_p(20) == 1) { _cg_kv("start_after", _cg_mark()); }
+        return 0;
+    }
+    if (t == 7) {
+        _cg_kv("match", "compose");
+        _cg_kv("start", _cg_mark());
+        _cg_kv("end", _cg_mark());
+        _cg_kv("inner", inner);
+        return 0;
+    }
+    if (t == 8) {
+        var f = _cg_mark();
+        _cg_kv("match", "compose_fenced");
+        _cg_kv("start", f);
+        if (_cg_p(30) == 1) { f = _cg_mark(); }
+        _cg_kv("end", f);
+        if (_cg_p(40) == 1) { _cg_kv("end_indent", _cg_mark()); }
+        return 0;
+    }
+    if (t == 9) {
+        _cg_kv("match", "compose_region");
+        _cg_kv("start", _cg_mark());
+        _cg_kv("inner", inner);
+        var e = _cg_rnd(3);
+        if (e == 0) { _cg_kv("end_before", _cg_mark()); }
+        if (e == 1) { _cg_put("end_blank = true\n"); }
+        if (_cg_p(30) == 1) { _cg_kv("start_after", _cg_mark()); }
+        _cg_flag("start_inner", 30);
+        return 0;
+    }
+    _cg_kv("match", "heredoc");
+    _cg_kv("kind", _cg_kind(k));
+    if (t < 12) {
+        _cg_hd = _cg_mark();
+        if ((load8(_cg_hd) == 40) || (strchr(_cg_hd, 10) >= 0)) { _cg_hd = "<<"; }
+        _cg_kv("start", _cg_hd);
+        var h = _cg_rnd(4);
+        if (h == 1) { _cg_kv("indent", "-"); }
+        if (h == 2) { _cg_put("indent = \"-~\"\nindent_by = \"blanks\"\ndelim = \"ident\"\nblanks = false\n"); }
+        if (h == 3) {
+            _cg_put("indent_by = \"blanks\"\nindent_always = true\nterm_rest = true\ndelim = \"ident\"\n");
+        }
+        return 0;
+    }
+    _cg_kv("body", "inline");
+    var tag = _cg_flag("tag", 40);
+    if ((tag == 1) || (_cg_p(60) == 1)) { _cg_kv("start", _cg_mark()); }
+    if (tag == 0) {
+        var r = _cg_mark();
+        store8(r + 1, 0);
+        _cg_kv("repeat", r);
+    }
+    _cg_kv("open", _cg_mark());
+    _cg_kv("close", _cg_mark());
+    if (_cg_p(40) == 1) { _cg_kv("close_end", _cg_mark()); }
+    return 0;
+}
+
+# A grammar into `_cg_t`. Returns its length.
+fn _cg_grammar(name, inner) {
+    _cg_n = 0;
+    _cg_put("[grammar]\n");
+    _cg_kv("name", name);
+    _cg_put("[defaults]\n");
+    _cg_flag("whitespace", 85);
+    _cg_bang = _cg_flag("shebang", 25);
+    _cg_flag("special_vars", 10);
+    _cg_flag("char_literal", 20);
+    if (_cg_p(90) == 1) {
+        _cg_put("ident_start = \"a-z\"\nident_cont = \"a-z0-9\"\n");
+        _cg_flag("unicode_ident", 20);
+        if (_cg_p(35) == 1) { _cg_list("string_prefixes", 2); }
+        if (_cg_p(25) == 1) { _cg_list("raw_string_prefixes", 2); }
+    }
+    if (_cg_p(50) == 1) {
+        _cg_put("number_decimal = true\n");
+        if (_cg_flag("number_float", 60) == 1) {
+            _cg_flag("number_lead_dot", 40);
+            _cg_flag("number_trail_dot", 40);
+        }
+    }
+    if (_cg_p(85) == 1) { _cg_list("operators", 5); }
+    if (_cg_p(40) == 1) { _cg_list("punctuation", 3); }
+    if (_cg_p(30) == 1) { _cg_put("[[rules]]\nkind = \"keyword\"\nmatch = \"words\"\nwords = [\"a\", \"ab\"]\n"); }
+    var kind = _cg_rnd(3);
+    var n = 1 + _cg_rnd(4);
+    while (n > 0) {
+        _cg_rule(kind, inner);
+        n = n - 1;
+    }
+    return _cg_n;
+}
+
+# ── Cases ────────────────────────────────────
+
+# Shared by the parent and the child that runs the cases: 0 the case, 8
+# grammars loaded, 16 texts, then the three buffers below.
+var _cg_sh = 0;
+var CG_SHARED = 28672;
+var _cg_g0 = 0;             # the two grammars' text
+var _cg_g1 = 0;
+var _cg_in = 0;             # the text to tokenize
+var _cg_ref = 0;
+var _cg_got = 0;
+var _cg_s = 0;
+var _cg_path = 0;
+
+# A text of a case's markers, its bytes, and what heredocs and strings turn
+# on. Returns its length.
+fn _cg_text(bang) {
+    var n = 0;
+    var atoms = 2 + _cg_rnd(11);
+    if ((bang == 1) && (_cg_p(40) == 1)) {
+        memcpy(_cg_in, "#!", 2);
+        n = 2;
+    }
+    while (atoms > 0) {
+        var a = _cg_mk + _cg_rnd(_cg_nmk) * 16;
+        if (_cg_p(45) == 1) {
+            var k = _cg_rnd(9);
+            if (k == 0) { a = "\n"; }
+            if (k == 1) { a = " "; }
+            if (k == 2) { a = "a\n"; }
+            if (k == 3) { a = "\na\n"; }
+            if (k == 4) { a = "ab"; }
+            if (k == 5) { a = "\""; }
+            if (k == 6) { a = "'"; }
+            if (k == 7) { a = "\\"; }
+            if (k == 8) { a = "1."; }
+        }
+        if ((_cg_hd != 0) && (_cg_p(12) == 1)) { a = _cg_hd; }
+        memcpy(_cg_in + n, a, strlen(a));
+        n = n + strlen(a);
+        if (a == _cg_hd) {
+            store8(_cg_in + n, 97);         # its word
+            n = n + 1;
+        }
+        atoms = atoms - 1;
+    }
+    store8(_cg_in + n, 0);
+    return n;
+}
+
+# 1 if `_cg_got` is `_cg_ref`.
+fn _cg_same() {
+    var c = tokenbuf_count(_cg_ref);
+    if (c != tokenbuf_count(_cg_got)) { return 0; }
+    return memeq(load64(_cg_ref), load64(_cg_got), c * TOKEN_SIZE);
+}
+
+# Fed `c` bytes at a time, from offset `from`; what is before it in one.
+fn _cg_chunks(n, from, c) {
+    tokenize_stream_reset(_cg_s, "g0");
+    tokenbuf_reset(_cg_got);
+    var o = 0;
+    var take = from;
+    while (o < n) {
+        if (take == 0) { take = c; }
+        if (take > n - o) { take = n - o; }
+        tokenize_stream_feed(_cg_s, _cg_in + o, take);
+        tokenize_stream_drain(_cg_s, _cg_got);
+        o = o + take;
+        take = c;
+    }
+    tokenize_stream_finish(_cg_s, _cg_got);
+    return _cg_same();
+}
+
+fn _cg_dump(tb) {
+    var i = 0;
+    while (i < tokenbuf_count(tb)) {
+        eprint(" ", 1);
+        var k = kind_name(tokenbuf_kind(tb, i));
+        eprint(k, strlen(k));
+        eprint("+", 1);
+        fmt_int_fd(2, tokenbuf_len(tb, i));
+        i = i + 1;
+    }
+    eprint("\n", 1);
+    return 0;
+}
+
+fn _cg_fail(what, at) {
+    eprint("FAIL: case ", 11);
+    fmt_int_fd(2, load64(_cg_sh));
+    eprint(", ", 2);
+    eprint(what, strlen(what));
+    eprint(" ", 1);
+    fmt_int_fd(2, at);
+    eprint("\n", 1);
+    eprint(_cg_g0, strlen(_cg_g0));
+    eprint(_cg_g1, strlen(_cg_g1));
+    _cg_t = alloc(8192);
+    _cg_n = 0;
+    _cg_str(_cg_in);
+    eprint("text ", 5);
+    eprint(_cg_t, _cg_n);
+    eprint("\none feed:", 10);
+    _cg_dump(_cg_ref);
+    eprint("streamed:", 9);
+    _cg_dump(_cg_got);
+    return 1;
+}
+
+fn _cg_check(g, n) {
+    store64(_cg_sh + 16, load64(_cg_sh + 16) + 1);
+    tokenbuf_reset(_cg_ref);
+    tokenbuf_reset(_cg_got);
+    tokenize_with_grammar(g, _cg_in, n, _cg_ref);
+    var pos = 0;
+    var t = 0;
+    while (t < tokenbuf_count(_cg_ref)) {
+        if ((tokenbuf_start(_cg_ref, t) != pos) || (tokenbuf_len(_cg_ref, t) <= 0)) {
+            return _cg_fail("tokens do not tile the text at", pos);
+        }
+        pos = pos + tokenbuf_len(_cg_ref, t);
+        t = t + 1;
+    }
+    if (pos != n) { return _cg_fail("tokens do not tile the text at", pos); }
+    var c = 1;
+    while (c <= 3) {
+        if (_cg_chunks(n, 0, c) == 0) { return _cg_fail("not one feed's tokens by chunks of", c); }
+        c = c + 1;
+    }
+    c = 0;
+    while (c < 4) {
+        var p = _cg_rnd(n);
+        if (_cg_chunks(n, p, n) == 0) { return _cg_fail("not one feed's tokens split at", p); }
+        c = c + 1;
+    }
+    return 0;
+}
+
+# Write `text` to the file and load it.
+fn _cg_load(text) {
+    file_write_all(_cg_path, text, strlen(text));
+    return grammar_load(_cg_path);
+}
+
+fn _cg_case(id) {
+    store64(_cg_sh, id);
+    syscall(37, 20);                        # alarm: a case that takes 20 s hangs
+    _cg_x = id * 1000003 + 7;
+    _cg_rnd(2);
+    var set = "-<#\"'`@$+(>=*[!~";
+    _cg_nabc = 3 + _cg_rnd(4);
+    var i = 0;
+    while (i < _cg_nabc) {
+        store8(_cg_abc + i, load8(set + _cg_rnd(16)));
+        i = i + 1;
+    }
+    if (_cg_p(25) == 1) { store8(_cg_abc, 97); }
+    if (_cg_p(35) == 1) { store8(_cg_abc + 1, 10); }
+    _cg_nmk = 0;
+    _cg_hd = 0;
+    _cg_t = _cg_g0;
+    _cg_grammar("g0", "g1");
+    var bang = _cg_bang;
+    _cg_t = _cg_g1;
+    _cg_grammar("g1", "none");
+    var g = _cg_load(_cg_g0);
+    if (g == 0) { return 0; }
+    store64(_cg_sh + 8, load64(_cg_sh + 8) + 1);
+    _registry = 0;
+    registry_add(g);
+    registry_add(_cg_load(_cg_g1));
+    if (_cg_s == 0) { _cg_s = tokenize_stream_new("g0"); }
+    # The run watch from a short text's length on, not from 256 bytes.
+    VYK_RUN_WATCH_MIN = 1 + _cg_rnd(8);
+    var k = 0;
+    while (k < CG_TEXTS) {
+        if (_cg_check(g, _cg_text(bang)) != 0) { return 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn _cg_num(s) {
+    var v = 0;
+    var i = 0;
+    while (load8(s + i) != 0) {
+        v = v * 10 + load8(s + i) - 48;
+        i = i + 1;
+    }
+    return v;
+}
+
+# Cases `id` to `to` - 1, stopping at the third that fails.
+fn _cg_main(id, to) {
+    var bad = 0;
+    while ((id < to) && (bad < 3)) {
+        bad = bad + _cg_case(id);
+        id = id + 1;
+    }
+    if (bad != 0) { return 1; }
+    return 0;
+}
+
+fn _harness_main() {
+    _grammars_bootstrapped = 1;             # no bundled grammar: fence tags find g0, g1 alone
+    GRAMMAR_FILE_CAP = 8192;                # each load allocates this much
+    _cg_sh = syscall(SYS_MMAP, 0, CG_SHARED, 3, 0x21, (0 - 1), 0);
+    if (_cg_sh <= 0) { return 1; }
+    _cg_g0 = _cg_sh + 4096;
+    _cg_g1 = _cg_sh + 12288;
+    _cg_in = _cg_sh + 24576;
+    _cg_abc = alloc(16);
+    _cg_mk = alloc(CG_MARKS * 16);
+    _cg_ref = tokenbuf_new();
+    _cg_got = tokenbuf_new();
+    # A file in memory, under a path: grammar_load(path) opens it like any.
+    var fd = sys_memfd_create("grammar", 0);
+    if (fd < 0) { return 1; }
+    _cg_path = alloc(64);
+    memcpy(_cg_path, "/proc/self/fd/", 14);
+    fmt_int_buf(fd, _cg_path + 14);
+    var id = CG_FIRST;
+    var to = CG_LAST;
+    args_init();
+    if (argc() == 3) {
+        id = _cg_num(argv(1));
+        to = _cg_num(argv(2));
+    }
+    var pid = sys_fork();
+    if (pid < 0) { return 1; }
+    if (pid == 0) { syscall(60, _cg_main(id, to)); }
+    var st = alloc(8);
+    sys_waitpid(pid, st, 0);
+    if (load32(st) != 0) {
+        # Killed: the low seven bits. (Exit 1 has reported itself.)
+        if ((load32(st) & 127) != 0) { _cg_fail("killed by signal", load32(st) & 127); }
+        eprint("consumer grammar fuzz: FAIL\n", 28);
+        return 1;
+    }
+    # Most must load, or the texts test nothing.
+    if (load64(_cg_sh + 8) * 2 < to - id) {
+        eprint("FAIL: too few of the grammars load\n", 35);
+        return 1;
+    }
+    print("consumer grammar fuzz: OK (", 27);
+    fmt_int(load64(_cg_sh + 8));
+    print(" grammars loaded, ", 18);
+    fmt_int(load64(_cg_sh + 16));
+    print(" texts by 1-3 byte chunks and at 4 splits)\n", 43);
+    return 0;
+}
+
+var _ec = _harness_main();
+syscall(60, _ec);

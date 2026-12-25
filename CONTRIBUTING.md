@@ -36,8 +36,7 @@ Thanks for wanting to help vyakarana see more grammar.
 5. Branch from `main`
 6. Make your change
 7. Run every gate below before opening a PR — CI runs the same
-   set, in the same order (its drift check re-runs `cyrius distlib`
-   and diffs, to the same end as `--check`)
+   set, in the same order
 8. Reference the roadmap release your change belongs to, if it has
    one
 
@@ -96,38 +95,40 @@ them. All must be green before a PR merges:
 cyrius deps                             # vendors stdlib into lib/
 sh scripts/embed-grammars.sh            # regenerates src/grammar_blobs.cyr
 cyrius build src/main.cyr build/vyk
-sh scripts/lint-fmt.sh                  # lint + fmt --check, src/ + scripts/audit/
+sh scripts/lint-fmt.sh                  # lint + fmt --check, and sh -n of every script
 cyrius test tests/vyakarana.tcyr
 sh scripts/smoke.sh build/vyk
 sh scripts/check-size.sh                # the shipped (DCE) binary's size, reported
 cyrius build scripts/audit/harness.cyr build/vyk-audit \
-    && build/vyk-audit auto tests/corpus/openqasm.qasm every \
-    && for f in scripts/audit/*.sh scripts/bench-paired.sh; do sh -n "$f"; done
+    && build/vyk-audit auto tests/corpus/openqasm.qasm every
 cyrius fuzz                             # the harnesses in fuzz/*.fcyr
 cyrius distlib --check                  # dist/vyakarana.cyr current; exit 1 if stale
 ```
 
 Lint and fmt are not optional — CI gates both, and either one
-failing blocks the tag. `lint-fmt.sh` covers `src/` and the audit
-harness in `scripts/audit/`, and skips only
-`src/grammar_blobs.cyr`, whose long string-literal lines are
-generated on purpose.
+failing blocks the tag. `lint-fmt.sh` covers `src/`, the audit
+harness in `scripts/audit/`, `fuzz/` and `tests/bcyr/`, and checks every
+script's syntax. It skips `src/grammar_blobs.cyr`, whose long
+string-literal lines are generated on purpose, and
+`tests/vyakarana.tcyr`; do not run `cyrius fmt` on that one, it rewrites
+the whole file.
 
 `check-size.sh` builds the `CYRIUS_DCE=1` binary that releases
 ship and prints its size. There is no hard limit on it (ADR 0029,
 amended 2.9.8) — but say in the CHANGELOG what a change costs, as
 each release's entry does.
 
-The audit-tools line builds the harness and syntax-checks the
-scripts that audits run by hand (`scripts/audit/` — see its README),
-so they cannot rot between audits. `cyrius distlib --check` fails
+The audit-tools line builds and runs the harness of the sweeps that
+audits run by hand (`scripts/audit/` — see its README), so it cannot rot
+between audits. `cyrius distlib --check` fails
 when the committed `dist/vyakarana.cyr` is not what `cyrius distlib`
-would write (CI re-runs distlib and diffs, to the same end). If your
+would write; it only compares, so CI then runs `cyrius distlib`, which
+fails on a bundle that does not compile. If your
 change touches a module named in `cyrius.cyml`'s `[lib]` block, run
 `sh scripts/embed-grammars.sh && cyrius distlib` and commit the
 regenerated bundle.
 
-At 2.10.1 green means 1565/1565 test assertions and 6/6 fuzz
+At 2.10.2 green means 2910 test assertions and 8/8 fuzz
 harnesses. Run the gates yourself rather than trusting a doc that
 says "green" — 2.2.3 shipped with a test suite that did not
 compile, and nobody noticed because nobody re-ran it.

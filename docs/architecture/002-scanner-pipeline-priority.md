@@ -14,14 +14,15 @@ the steps below in order. The first step that returns a non-zero
 
 | #  | Step                                         | Source                                              |
 |----|----------------------------------------------|-----------------------------------------------------|
-| H  | Queued heredoc bodies — at the first byte after a top-level line break that follows their opener(s); body + terminator line = one token each | `[[rules]] match = "heredoc"` ([ADR 0023](../adr/0023-heredoc-rule.md), shell, 2.6.0; ruby and php, 2.9.5, [ADR 0030](../adr/0030-heredoc-computed-closers.md)) |
+| –  | UTF-8 byte order mark at the input's start — one 3-byte whitespace token; the byte after it still counts as the input's start | always (2.10.2) |
+| H  | Queued heredoc bodies — at the first byte after a top-level line break that follows their opener(s), a continued shell line's break not counted; body + terminator line = one token each | `[[rules]] match = "heredoc"` ([ADR 0023](../adr/0023-heredoc-rule.md), shell, 2.6.0; ruby and php, 2.9.5, [ADR 0030](../adr/0030-heredoc-computed-closers.md)) |
 | 0a | Compose rules (recursive — push start marker, inner-grammar body, end marker) | `[[rules]] match = "compose"` (HTML → CSS / JS) |
 | 0b | Compose-fenced rules (info-string picks the inner grammar) | `[[rules]] match = "compose_fenced"` ([ADR 0016](../adr/0016-compose-fenced-rule.md), markdown ``` fences) |
 | 0c | Compose-region rules (open-ended region from `start` — optionally only after a `start_after` byte, with `start_inner` keeping the marker in the body, 2.9.9 — up to an optional `end_before` lookahead or, with `end_blank`, a blank line (2.9.12), else to EOF) | `[[rules]] match = "compose_region"` ([ADR 0019](../adr/0019-compose-region-rule.md), CYML markdown bodies) |
-| 1  | Shebang (`#!…\n` at file start)              | `[defaults] shebang = true`                         |
+| 1  | Shebang (`#!…\n` at file start; not `#![`, a Rust attribute, 2.10.1) | `[defaults] shebang = true`                         |
 | 1b | Inline heredoc — a raw literal through the closer its opener computes (`r#"…"#`, `[==[…]==]`, `R"d(…)d"`) | `[[rules]] match = "heredoc"`, `body = "inline"` ([ADR 0030](../adr/0030-heredoc-computed-closers.md), 2.9.5) |
 | 2  | Line rules — optionally only after a `start_after` byte, and only when the next byte is in `followed_by` / not in `not_followed_by` | `[[rules]] match = "line"` (e.g. `#`, `//`); `start_after` [ADR 0022](../adr/0022-line-rule-start-after.md) (shell `#` at word start, 2.6.0); next-byte keys [ADR 0027](../adr/0027-prefixes-lead-bytes-next-byte-rules.md) (2.7.1) |
-| 3  | Pair rules                                   | `[[rules]] match = "pair"` (strings, block comments)|
+| 3  | Pair rules — optionally only after a `start_after` byte (2.10.2) | `[[rules]] match = "pair"` (strings, block comments); [ADR 0022](../adr/0022-line-rule-start-after.md) |
 | 4  | Special var `$X` (2-byte; X in `#?@!*$-` or `0`-`9`) | `[defaults] special_vars = true` (shell; digits since 2.6.0; makefile through 2.7.0) |
 | 5  | Lone `$` operator (1-byte, shell-only)       | falls out of step 4                                 |
 | 6  | Identifier / keyword — an `ident_lead` byte starts one only before an ident byte; a declared string prefix and the string after it are one `string` | `[defaults] ident_start` / `ident_cont` / `ident_lead` + `[[rules]] match="words"`; `string_prefixes` / `raw_string_prefixes` ([ADR 0027](../adr/0027-prefixes-lead-bytes-next-byte-rules.md), 2.7.1) |
@@ -29,9 +30,9 @@ the steps below in order. The first step that returns a non-zero
 | 7  | Number                                       | `[defaults] number_decimal/0x/0b/0o`; `number_float` / `number_separator` / `number_datetime` ([ADR 0026](../adr/0026-number-literal-shapes.md), 2.7.0); `number_tuple_index` (2.9.3); `number_lead_dot` (from a `.`) / `number_trail_dot` / `number_suffixes` (2.9.7) |
 | 7b | Char literal `'C'` / `'\…'` (≤ 12 bytes) / UTF-8 | `[defaults] char_literal = true` ([ADR 0010](../adr/0010-char-literal-default.md), escape forms [ADR 0024](../adr/0024-char-literal-escape-forms.md)) |
 | 7c | Heredoc opener — queues a body, consumes nothing | `[[rules]] match = "heredoc"` ([ADR 0023](../adr/0023-heredoc-rule.md)) |
-| 8  | Operator — FIRST entry that matches, in list order (list longest-first; a test enforces it since 2.5.2) | `[defaults] operators = […]` |
+| 8  | Operator — FIRST entry that matches, in list order (list longest-first; a test enforces it since 2.5.2); one that ends in a letter (PowerShell's `-in`) only where the word ends (2.10.2) | `[defaults] operators = […]` |
 | 9  | Punctuation — same first-match rule          | `[defaults] punctuation = […]`                      |
-| 10 | Whitespace                                   | `[defaults] whitespace = true`                      |
+| 10 | Whitespace — space, tab, LF, VT, FF, CR      | `[defaults] whitespace = true`                      |
 | 11 | Fallback `TK_ERROR + 1 byte`                 | always present (closes the coverage invariant)      |
 
 ## Why this order is normative, not incidental

@@ -10,6 +10,11 @@
 # inverse edit must give back the original tokens. The changed range
 # the document reports must also hold: before it, the old tokens; after
 # it, the old tokens moved by the edit.
+#
+# And past the bounds (2.10.2): a hold longer than VYK_HEREDOC_HOLD_MAX or
+# VYK_COMPOSE_HOLD_MAX, where the document tokenizes the whole text in one
+# feed instead, and a text of VYK_STREAM_CAP bytes or more, which no feed
+# holds. The three are lowered to a short text's size and restored.
 
 include "src/token.cyr"
 include "src/grammar.cyr"
@@ -121,6 +126,23 @@ fn _rt_range_ok(d, old, nw, at, eo, delta) {
     if (tokenize_doc_changed_old(d) != no - p - q) { return 0; }
     if (tokenize_doc_changed_new(d) != ne - p - q) { return 0; }
     return 1;
+}
+
+# As `_rt_diff`, of a document's tokens against one feed of its `n` bytes of
+# text. From VYK_STREAM_CAP up one feed cannot hold the text and the
+# streamed tokens stand: those need only tile it.
+fn _rt_doc_diff(d, ref, n) {
+    var tb = tokenize_doc_tokens(d);
+    if (n < VYK_STREAM_CAP) { return _rt_diff(tb, ref); }
+    var pos = 0;
+    var i = 0;
+    while (i < tokenbuf_count(tb)) {
+        if (tokenbuf_start(tb, i) != pos) { return i; }
+        pos = pos + tokenbuf_len(tb, i);
+        i = i + 1;
+    }
+    if (pos != n) { return i; }
+    return (0 - 1);
 }
 
 fn _rt_fail(path, what, at, m, idx) {
@@ -292,16 +314,19 @@ fn _rt_shape(lang, a) {
                 _rt_scratch(_rt_ed, n2, _rt_ref);
                 tokenize_doc_set(fresh, a, n);
                 tokenize_doc_edit(fresh, _rt_ed, n2, at, rem, ins);
-                var d1 = _rt_diff(tokenize_doc_tokens(fresh), _rt_ref);
+                var d1 = _rt_doc_diff(fresh, _rt_ref, n2);
                 if (d1 >= 0) { fails = fails + _rt_fail(lang, "shape edit", at, iv * 10 + e, d1); }
-                if ((d1 < 0) && (_rt_range_ok(fresh, _rt_orig, _rt_ref, at, at + rem, ins - rem) == 0)) {
-                    fails = fails + _rt_fail(lang, "shape range", at, iv * 10 + e, 0);
+                # The range is between one feed's tokens: only under the cap.
+                if ((d1 < 0) && (n < VYK_STREAM_CAP) && (n2 < VYK_STREAM_CAP)) {
+                    if (_rt_range_ok(fresh, _rt_orig, _rt_ref, at, at + rem, ins - rem) == 0) {
+                        fails = fails + _rt_fail(lang, "shape range", at, iv * 10 + e, 0);
+                    }
                 }
                 tokenize_doc_edit(chain, _rt_ed, n2, at, rem, ins);
-                var d2 = _rt_diff(tokenize_doc_tokens(chain), _rt_ref);
+                var d2 = _rt_doc_diff(chain, _rt_ref, n2);
                 if (d2 >= 0) { fails = fails + _rt_fail(lang, "shape chain", at, iv * 10 + e, d2); }
                 tokenize_doc_edit(chain, a, n, at, ins, rem);
-                var d3 = _rt_diff(tokenize_doc_tokens(chain), _rt_orig);
+                var d3 = _rt_doc_diff(chain, _rt_orig, n);
                 if (d3 >= 0) { fails = fails + _rt_fail(lang, "shape undo", at, iv * 10 + e, d3); }
                 e = e + 1;
             }
@@ -314,13 +339,33 @@ fn _rt_shape(lang, a) {
     return fails;
 }
 
+# `_rt_shape`, spacings 1 to 6, with holds given up after `hold` bytes and
+# one feed holding less than `cap` (0 = as built).
+fn _rt_held(lang, a, hold, cap) {
+    var hd = VYK_HEREDOC_HOLD_MAX;
+    var cp = VYK_COMPOSE_HOLD_MAX;
+    var sc = VYK_STREAM_CAP;
+    var maxi = RT_SHAPE_MAXI;
+    RT_SHAPE_MAXI = 6;
+    VYK_HEREDOC_HOLD_MAX = hold;
+    VYK_COMPOSE_HOLD_MAX = hold;
+    if (cap > 0) { VYK_STREAM_CAP = cap; }
+    var fails = _rt_shape(lang, a);
+    VYK_HEREDOC_HOLD_MAX = hd;
+    VYK_COMPOSE_HOLD_MAX = cp;
+    VYK_STREAM_CAP = sc;
+    RT_SHAPE_MAXI = maxi;
+    return fails;
+}
+
 fn _rt_main() {
     bootstrap_grammars();
     _rt_ed = alloc(_RT_CAP + 64);
     _rt_orig = tokenbuf_new();
     _rt_ref = tokenbuf_new();
     var f = 0;
-    f = f + _rt_shape("shell", "cat <<EOF\nit is # x\nEOF\necho a#b ${#x}\ncat <<\"E\"OF\nbody\nEOF\ncat <<-X\n\tq\n\tX\necho $((1+2))\n");
+    var hd = "cat <<EOF\nit is # x\nEOF\necho a#b ${#x}\ncat <<\"E\"OF\nbody\nEOF\ncat <<-X\n\tq\n\tX\necho $((1+2))\n";
+    f = f + _rt_shape("shell", hd);
     f = f + _rt_shape("shell", "echo a#b ${#x} c d e f g h i j k\n");
     f = f + _rt_shape("swift", "let t = a..0.5 + b.0.1 + c...0.5 + d..<1\n");
     f = f + _rt_shape("swift", "x = a..0.5 + 1 + 2 + 3 + 4 + 5 + 6\n");
@@ -336,6 +381,12 @@ fn _rt_main() {
     f = f + _rt_shape("ruby", "a = <<~EOS\n  b # c\n  EOS\nd = 1\n");
     f = f + _rt_shape("php", "<?php\n$a = <<<EOT\n x\n EOT;\n# c\n");
     f = f + _rt_shape("c", "x = .5 + 1.e5 + 10UL; /* c */ // d\n");
+    var held = "echo a\ncat <<EOF\necho 'x' # y\necho 'x' # y\necho 'x' # y\nEOF\necho b c\n";
+    f = f + _rt_held("shell", held, 24, 0);
+    f = f + _rt_held("shell", held, 8, strlen(held));
+    f = f + _rt_held("markdown", "# T\n```python\nx ` 1\n'a' # b\nx = \"c\"\n```\nend `z`\n", 16, 0);
+    f = f + _rt_held("markdown", "a\n```c\nint x; /* b */\nint y;\n```\nend\n", 8, 40);
+    f = f + _rt_held("ruby", "a = <<~E\n  it's # b\n  c \"d\n  E\nf = 'g'\n", 12, 0);
     f = f + _rt_file("tests/corpus/asm_aarch64.s", "asm_aarch64");
     f = f + _rt_file("tests/corpus/asm_x86_64.s", "asm_x86_64");
     f = f + _rt_file("tests/corpus/c.c", "c");

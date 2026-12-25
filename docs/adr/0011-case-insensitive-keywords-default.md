@@ -1,6 +1,6 @@
 # ADR 0011 — `case_insensitive_keywords` default
 
-- **Status:** Accepted
+- **Status:** Accepted (amended 2.10.2: why `php` does not set it)
 - **Date:** 2026-05-08
 - **Deciders:** 1.6.0 SQL grammar work / user (accepted)
 - **Relates to:** [ADR 0004](0004-shell-builtins-as-ident.md)
@@ -68,7 +68,12 @@ stays normative.
 Defaulting **off**, enabled per-grammar in `grammars/sql.cyml`.
 Other grammars can flip the flag if their language spec calls
 for case-insensitive reserved words. *(Amended 2.9.2: `dockerfile`
-(1.8.0) and `powershell` (2.1.0) set it too.)*
+(1.8.0) and `powershell` (2.1.0) set it too.
+2.10.2: `php` does not, though PHP folds its keywords. Folding was tried:
+it made keywords of constants and enum cases that spell one
+(`Types::STRING`, `case Default`). `TRUE`, `FALSE`, `NULL`, `AND`, `OR` and
+`XOR`, the capitals PHP code does use, are listed beside the lower-case
+forms.)*
 
 ## Consequences
 

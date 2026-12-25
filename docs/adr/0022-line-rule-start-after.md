@@ -1,6 +1,6 @@
 # 0022 — `start_after`: a line rule that only opens at a word boundary
 
-- **Status:** Accepted
+- **Status:** Accepted (amended 2.10.2: pair rules and fences too)
 - **Date:** 2026-10-20
 - **Deciders:** 2.6.0 shell-correctness work (proposed) / user (accepted
   via the pinned 2.6.0 roadmap entry)
@@ -81,4 +81,73 @@ same boundary so the smoke M1/M2 byte-identical check keeps holding.
   `#` is a comment only at line start: `start_after = "\n"` would
   express it) — adopt per grammar, no scanner change needed.
 - If a pair rule ever needs the same condition, extend the key to pair
-  rules rather than adding a second mechanism.
+  rules rather than adding a second mechanism. *(Done in 2.10.2, below.)*
+
+## Amendment — pair rules (2.10.2)
+
+An apostrophe in ordinary text opened a string in html, xml, vue, svelte,
+yaml and ini: `<p>it's</p>` read everything up to the next `'` as one
+string, tags included, with no error token to show it. In those formats a
+quote delimits a string only in a few places — after an attribute's `=`,
+after a key's `:` — which is the condition this key states.
+
+`start_after` is therefore also valid on `match = "pair"`, with the same
+meaning: the pair opens at the start of the input or right after one of
+those bytes. Two points are particular to pairs:
+
+- A string right after its declared prefix (`f"…"`, ADR 0027) opens
+  whatever the byte before it; the condition is about the token's start,
+  and that is the prefix.
+- The drain asks the same question when it decides whether a trailing
+  token is a pair still open, so both use one function
+  (`_ds_pair_opens`). A quote that did not open a string must not make
+  the stream wait for its closer.
+
+`compose_region` has had the key since 2.9.9 (ADR 0019), and
+`compose_fenced` has it since 2.10.2 (ADR 0016's amendment).
+
+**Who uses it.** On quotes: html, xml, vue, svelte, yaml, ini. On the
+backtick of a code span: markdown, mdx. On ruby's `=begin`, which counts
+only at a line's start. On line comments, beside shell and cyrius:
+dockerfile's and yaml's `#`, scss's `//` (`url(//host)` is no comment; a
+second rule takes a `//` glued to a value when a blank follows it, by
+`followed_by`, ADR 0027). On powershell's here-strings, which open after a
+blank, a line break or one of `([{,;|&+!]`, and after `=` or `:` only when
+their line break follows: `curl -F file=@"$path"` ran to the end of the file.
+
+**The set is a measurement, not a guess.** Which bytes may come before a
+quote differs by grammar and by quote, and each set was chosen by scoring
+candidates against a parser over real files. In html, `'` opens only after
+`=`, `(`, `[` and `,`: allowing a blank as well (`rock 'n' roll`, a Rust
+lifetime on a documentation page) left 5,688 tags inside a wrong string
+over 2,815 files, against 3,036 (1,717 with the entries below). Vue and Svelte put expressions in
+attributes (`ok ? 'a' : 'b'`), so theirs allow the blank. Listing `'` as a
+byte that continues an identifier was measured too: 132,683 tags.
+
+| Inside a wrong string | files | 2.10.1 | 2.10.2 |
+|-----------------------|------:|-------:|-------:|
+| html tags             | 2,815 | 449,256 | 1,717 |
+| xml tags              | 2,227 | 117,188 | 260 |
+| yaml keys             |   928 | 11,417 | 0 |
+| ini-family keys       | 1,679 | 2,318 | 51 |
+
+**What it costs.** A string glued to a word opens nothing: `-F','` in a
+YAML scalar, `index"0"` in an ALSA file. Its closing quote can then open
+one, if the byte before that is in the set.
+
+**The closing partner.** Where that happens often, the quote and its
+neighbour are one punctuation token, which opens nothing: `'='` and `", "`
+in html and xml, `," ` at the end of quoted speech in html, vue and svelte,
+and in yaml and ini a blank, `,`, `:` or `=` in single quotes (`cut -d','`).
+Such an entry must not be a separator that stands between two strings of an
+embedded language: with `","` listed, one string that is not read in a
+script or in JSON costs every string after it.
+
+In html the price would be paid in scripts whose tag has attributes, which
+the outer grammar read: it finds about 55 % of the single-quoted strings in
+them, against 89 % in 2.10.1. So the usual ones, with a `type` and nothing
+else, go to javascript and css since 2.10.2 (ADR 0013). Over 533 distinct
+script and style bodies, against acorn and css-tokenizer, 11,560 of 12,723
+strings are right (2.10.1: 10,605); in the 419 bodies the new rules take,
+4,550 of 4,619 (3,486). What is left to html is a body whose tag has any
+other attribute, such as an `id`.

@@ -148,6 +148,16 @@ was removed in 2.0.0 (ADR 0017).
 
 ## Status
 
+**2.10.2** (2026-12-25) — an audit of the whole tree, and its repairs. An
+apostrophe in ordinary text (`<p>it's</p>`, `name: It's`) no longer opens
+a string that swallows what follows, in html, xml, vue, svelte, yaml, ini
+and markdown; the word and operator lists are each language's own again;
+heredocs, raw strings and escapes that were misread in a dozen grammars
+are read. Tokenizing takes 30 to 67 % less time on the bench.
+[The CHANGELOG](CHANGELOG.md) lists every token change,
+[the audit report](docs/audit/2026-12-24-2.10.2-hardening-audit.md) every
+finding. 2910 tests.
+
 **2.10.1** (2026-12-24) — three requests from owl, and the toolchain at
 `cyrius 6.7.24`. `tokenize_stream_reset` starts a new file on the same
 stream, so tokenizing 60 files of 94 KB takes 3.3 MB of heap instead of

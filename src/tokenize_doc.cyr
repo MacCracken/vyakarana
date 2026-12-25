@@ -37,7 +37,10 @@
 #   tokenize_doc_changed_new(d)            tokens became `new` ones
 #   tokenize_doc_free(d)
 # Set and edit return VYK_ERR_OVERFLOW when a feed is refused (the
-# stream's caps); the document is then empty until the next set.
+# stream's caps) or an allocation is: out of memory a scan drops tokens
+# (`tokenbuf_push`) or reads a body as one string and goes on, and a
+# document must not pass that for its text (`_vyk_refused`, src/token.cyr).
+# The document is then empty until the next set.
 #
 # Document layout (opaque):
 #    0  stream       the tokenizing stream, reused
@@ -52,7 +55,9 @@
 #   88  changed_first, 96 changed_old, 104 changed_new
 #  112  valid        1 after a set / edit that completed
 #  120  fed          bytes the last set / edit fed its stream
-#  128 bytes total.
+#  128  gave         1 while some tokens may be a drain's reading past a
+#                    hold's bound: a text too long for one feed (>= the cap)
+#  136 bytes total.
 #
 # Checkpoint record: 0 fed (F), 8 commit point (C, the stream's
 # abs_offset), 16 tokens committed by then, 24 the stream state
@@ -62,18 +67,18 @@ include "src/token.cyr"
 include "src/tokenize.cyr"
 
 var VYK_DOC_INTERVAL = 4096;
-var TD_CK_SIZE = 232;
+var TD_CK_SIZE = 232;   # 24 + STREAM_STATE_SIZE
 
 fn tokenize_doc_new(lang) {
     var s = tokenize_stream_new(lang);
     if (s == 0) { return 0; }
-    var d = alloc(128);
+    var d = alloc(136);
     if (d == 0) { return 0; }
     var tk = tokenbuf_new();
     var em = tokenbuf_new();
     if ((tk == 0) || (em == 0)) { return 0; }
     var k = 0;
-    while (k < 128) {
+    while (k < 136) {
         store64(d + k, 0);
         k = k + 8;
     }
@@ -118,7 +123,7 @@ fn tokenize_doc_free(d) {
     if (d == 0) { return 0; }
     tokenize_stream_free(load64(d));
     var k = 0;
-    while (k < 128) {
+    while (k < 136) {
         store64(d + k, 0);
         k = k + 8;
     }
@@ -148,8 +153,11 @@ fn _td_ck_new(d, base) {
 }
 
 # Save the stream's state as a checkpoint, if it can be saved: a missing
-# checkpoint only means a later edit restarts further back.
+# checkpoint only means a later edit restarts further back. None without
+# the first, the text's start, which every edit can restart from: with no
+# checkpoint at all an edit is a set.
 fn _td_ck_add(d, base, f, ntok) {
+    if ((f > 0) && (load64(d + base + 8) == 0)) { return 0; }
     var s = load64(d);
     if (_stream_state_ok(s) == 0) { return 0; }
     var c = _td_ck_new(d, base);
@@ -161,9 +169,10 @@ fn _td_ck_add(d, base, f, ntok) {
     return 0;
 }
 
-fn _td_fail(d) {
+# `old`: the tokens the document had before the set / edit that failed.
+fn _td_fail(d, old) {
     store64(d + 88, 0);
-    store64(d + 96, tokenbuf_count(load64(d + 8)));
+    store64(d + 96, old);
     store64(d + 104, 0);
     tokenbuf_reset(load64(d + 8));
     store64(d + 32, 0);
@@ -178,18 +187,21 @@ fn _td_fail(d) {
 # text is tokenized in one feed instead, and the document keeps no
 # checkpoint but the first — the next edit streams from the start and
 # comes here again (2.9.12 audit, reviewer C: a document always streams,
-# so through 2.9.11 its users could not avoid the bound). One feed holds
-# VYK_STREAM_CAP bytes at most; past that the streamed tokens stand.
+# so through 2.9.11 its users could not avoid the bound). The callers ask
+# only for a text one feed can hold, under VYK_STREAM_CAP; from there up
+# the streamed tokens stand, and +128 says so until an edit brings the text
+# back under it.
 # `at`, `eo`, `delta` place the edit for the changed range (`at` -1 for a
 # set). Returns the token count, or VYK_ERR_OVERFLOW.
 fn _td_whole(d, src, n, at, eo, delta) {
     var s = load64(d);
     var tk = load64(d + 8);
     var em = load64(d + 16);
+    var refused = _vyk_refused;
     _stream_reset(s);
     tokenbuf_reset(em);
     if (n > 0) {
-        if (tokenize_stream_feed(s, src, n) != VYK_OK) { return tokenbuf_count(tk); }
+        if (tokenize_stream_feed(s, src, n) != VYK_OK) { return _td_fail(d, tokenbuf_count(tk)); }
     }
     tokenize_stream_finish(s, em);
     var ne = tokenbuf_count(em);
@@ -218,8 +230,10 @@ fn _td_whole(d, src, n, at, eo, delta) {
             }
         }
     }
-    if (_tokenbuf_splice(tk, 0, no, em, 0) == 0) { return _td_fail(d); }
-    store64(d + 32, 1);
+    if (_vyk_refused != refused) { return _td_fail(d, no); }
+    if (_tokenbuf_splice(tk, 0, no, em, 0) == 0) { return _td_fail(d, no); }
+    store64(d + 128, 0);
+    if (load64(d + 32) > 1) { store64(d + 32, 1); }
     store64(d + 88, p);
     store64(d + 96, no - p - q);
     store64(d + 104, ne - p - q);
@@ -233,6 +247,7 @@ fn tokenize_doc_set(d, src, n) {
     var s = load64(d);
     var tk = load64(d + 8);
     var before = tokenbuf_count(tk);
+    var refused = _vyk_refused;
     if ((src == 0) || (n < 0)) { n = 0; }
     _stream_reset(s);
     tokenbuf_reset(tk);
@@ -252,16 +267,18 @@ fn tokenize_doc_set(d, src, n) {
             if (f < n) { _td_ck_add(d, 24, f, tokenbuf_count(tk)); }
         }
     }
-    if (bad == 1) { return _td_fail(d); }
+    if (bad == 1) { return _td_fail(d, before); }
     tokenize_stream_finish(s, tk);
+    if (_vyk_refused != refused) { return _td_fail(d, before); }
     store64(d + 72, n);
     store64(d + 88, 0);
     store64(d + 96, before);
     store64(d + 104, tokenbuf_count(tk));
     store64(d + 112, 1);
     store64(d + 120, n);
-    if (load64(s + 280) != 0) {
-        _td_whole(d, src, n, (0 - 1), 0, 0);
+    store64(d + 128, load64(s + 280));
+    if ((load64(d + 128) != 0) && (n < VYK_STREAM_CAP)) {
+        if (_td_whole(d, src, n, (0 - 1), 0, 0) < 0) { return _td_fail(d, before); }
         store64(d + 96, before);
         store64(d + 104, tokenbuf_count(tk));
     }
@@ -297,12 +314,12 @@ fn tokenize_doc_edit(d, src, n, at, removed, inserted) {
     if ((fits == 1) && (n != old_n - removed + inserted)) { fits = 0; }
     if (load64(d + 32) == 0) { fits = 0; }
     if (fits == 0) { return tokenize_doc_set(d, src, n); }
+    var refused = _vyk_refused;
     var s = load64(d);
     var tk = load64(d + 8);
     var em = load64(d + 16);
     var delta = inserted - removed;
     var eo = at + removed;
-    var en = at + inserted;
     var nck = load64(d + 32);
     var r = _td_restart(d, at);
     var rc = _td_ck(d, 24, r);
@@ -386,24 +403,26 @@ fn tokenize_doc_edit(d, src, n, at, removed, inserted) {
             }
         }
     }
-    if (bad == 1) { return _td_fail(d); }
+    if (bad == 1) { return _td_fail(d, tokenbuf_count(tk)); }
     if (synced < 0) { tokenize_stream_finish(s, em); }
     # Past a hold's bound the re-scanned tokens are a drain's reading, not
     # one feed's: tokenize the edited text in one feed, against the old
     # tokens still in the document.
-    if (load64(s + 280) != 0) {
+    if (load64(s + 280) != 0) { store64(d + 128, 1); }
+    if ((load64(d + 128) != 0) && (n < VYK_STREAM_CAP)) {
         store64(d + 72, n);
         store64(d + 120, fed);
         return _td_whole(d, src, n, at, eo, delta);
     }
     var old_end = tokenbuf_count(tk);
+    if (_vyk_refused != refused) { return _td_fail(d, old_end); }
     if (synced >= 0) {
         old_end = load64(_td_ck(d, 24, synced) + 16);
         var shift = ntok_r + tokenbuf_count(em) - old_end;
         var j = synced;
         while (j < nck) {
             var cq = _td_ck_new(d, 48);
-            if (cq == 0) { return _td_fail(d); }
+            if (cq == 0) { return _td_fail(d, tokenbuf_count(tk)); }
             _tb_move(cq, _td_ck(d, 24, j), TD_CK_SIZE);
             store64(cq, load64(cq) + delta);
             store64(cq + 8, load64(cq + 8) + delta);
@@ -438,7 +457,8 @@ fn tokenize_doc_edit(d, src, n, at, removed, inserted) {
             }
         }
     }
-    if (_tokenbuf_splice(tk, ntok_r, no, em, delta) == 0) { return _td_fail(d); }
+    var had = tokenbuf_count(tk);
+    if (_tokenbuf_splice(tk, ntok_r, no, em, delta) == 0) { return _td_fail(d, had); }
     # Swap in the rebuilt checkpoints.
     var t0 = load64(d + 24);
     var t2 = load64(d + 40);

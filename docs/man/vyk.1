@@ -4,11 +4,10 @@
 .\"
 .\" Update procedure: this page mirrors `vyk --help` (src/main.cyr
 .\" `print_help`).  When changing one, refresh the other by hand:
-.\" nothing in scripts/smoke.sh or tests/vyakarana.tcyr reads this
-.\" file, which is how the .TH line sat at 1.13.1 across the whole
-.\" 2.x line.  Smoke probes `--help` output, never this page.
+.\" scripts/smoke.sh compares the version in the .TH line with
+.\" VERSION and reads nothing else here.
 .\"
-.TH VYK 1 "2026-12-24" "vyakarana 2.10.1" "User Commands"
+.TH VYK 1 "2026-12-25" "vyakarana 2.10.2" "User Commands"
 .SH NAME
 vyk \- source-code tokenizer (vyakarana demo CLI)
 .SH SYNOPSIS
@@ -129,8 +128,9 @@ for syntax.
 I/O error: cannot read
 .I FILE
 (not found, not readable, or larger than 1,048,574 bytes, the CLI's
-cap of 1 MiB less two), or cannot write the output (a full
-disk, a closed or failing standard output).
+cap of 1 MiB less two), cannot write the output (a full
+disk, a closed or failing standard output), or out of memory, in which
+case nothing is written to standard output.
 .TP
 .B 4
 No grammar matched

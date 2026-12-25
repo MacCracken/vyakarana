@@ -50,6 +50,37 @@ fn kind_is_valid(kind) {
     return 1;
 }
 
+# ── Out of memory ───────────────────────────
+# Allocations refused so far. The library's own go through the helpers
+# below where a refusal costs more than time; whoever must know that what
+# it built is whole compares the count before and after: a grammar does not
+# load, and a document's set or edit fails.
+var _vyk_refused = 0;
+
+fn _vyk_alloc(n) {
+    var p = alloc(n);
+    if (p == 0) { _vyk_refused = _vyk_refused + 1; }
+    return p;
+}
+
+# An empty vec, or 0.
+fn _vyk_vec() {
+    var v = vec_new();
+    if (v == 0) { _vyk_refused = _vyk_refused + 1; }
+    return v;
+}
+
+# Append `x` to `v`; either may be a 0 that an allocation gave. Returns 1,
+# or 0 when nothing was appended. (`vec_push` ends the process when the vec
+# cannot grow.)
+fn _vyk_push(v, x) {
+    if ((v != 0) && (x != 0)) {
+        if (vec_push_a(default_alloc(), v, x) == 0) { return 1; }
+    }
+    _vyk_refused = _vyk_refused + 1;
+    return 0;
+}
+
 # ── Token record ────────────────────────────
 #
 # Layout: (kind: u8 @ 0, start: u32 @ 4, len: u32 @ 8) — 12 bytes.
@@ -104,7 +135,11 @@ fn tokenbuf_reset(tb) {
 # 1.5.3 – 1.6.1 calls it; kept so they still build. Not for new code.
 fn _tokenbuf_reset(tb) { return tokenbuf_reset(tb); }
 
+# 0 for a 0 tokenbuf: what `tokenbuf_new` gives out of memory, and
+# `tokenize_doc_tokens` for a freed document, holds no tokens. (A push or a
+# drop there does nothing; the accessors below take an index under the count.)
 fn tokenbuf_count(tb) {
+    if (tb == 0) { return 0; }
     return load64(tb + 8);
 }
 
@@ -113,7 +148,7 @@ fn tokenbuf_count(tb) {
 # ALLOC_MAX (2 GiB) — FINDING-002 (2026-04-23 audit) flagged that
 # vyakarana never checked it. Unchecked, a failed grow stored a NULL
 # data pointer and the next push wrote through it. Doubling from 768
-# bytes reaches ALLOC_MAX at ~178M tokens, so this is an
+# bytes reaches ALLOC_MAX at 134,217,728 tokens, so this is an
 # out-of-memory path rather than an everyday one, but a tokenizer
 # library must not take its host process down with a NULL write.
 fn _tokenbuf_grow(tb) {
@@ -124,13 +159,9 @@ fn _tokenbuf_grow(tb) {
     # Only reachable on a zeroed/reused handle; same guard shape as
     # `_vyk_stream_grow`'s cap check (FINDING-008).
     if (old_bytes <= 0) { return 0; }
-    var new_data = alloc(new_bytes);
+    var new_data = _vyk_alloc(new_bytes);
     if (new_data == 0) { return 0; }
-    var i = 0;
-    while (i < old_bytes) {
-        store8(new_data + i, load8(old_data + i));
-        i = i + 1;
-    }
+    memcpy(new_data, old_data, old_bytes);
     store64(tb, new_data);
     store64(tb + 16, new_bytes);
     return 1;
@@ -149,6 +180,7 @@ fn _tokenbuf_grow(tb) {
 # worse. Callers that need to detect it compare `tokenbuf_count`
 # across the call. See FINDING-002.
 fn tokenbuf_push(tb, kind, start, len) {
+    if (tb == 0) { return 0; }
     var count = load64(tb + 8);
     var byte_cap = load64(tb + 16);
     var used = count * TOKEN_SIZE;
@@ -192,7 +224,7 @@ fn tokenbuf_len(tb, i) {
 # regions can overlap (src > dst, a record or more apart), so
 # `_tb_move`'s forward copy, 8 bytes at a time, is safe.
 fn tokenbuf_drop_front(tb, n) {
-    if (n <= 0) { return 0; }
+    if ((tb == 0) || (n <= 0)) { return 0; }
     var count = load64(tb + 8);
     if (n >= count) {
         store64(tb + 8, 0);

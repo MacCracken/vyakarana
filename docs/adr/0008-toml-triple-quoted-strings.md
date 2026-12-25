@@ -1,6 +1,6 @@
 # ADR 0008 — TOML grammar handles triple-quoted strings
 
-- **Status:** Accepted
+- **Status:** Accepted (amended 2.10.2: the closing run)
 - **Date:** 2026-05-08
 - **Deciders:** modernization-survey agent (proposed) / user (accepted)
 - **Relates to:** [ADR 0005](0005-m2-rule-type-scope.md)
@@ -76,7 +76,8 @@ strings are uninterpreted.
 - **Simple greedy match.** The first occurrence of `"""` (or
   `'''`) closes the string. TOML allows up to two consecutive
   quotes inside a multi-line literal, but never three, so this
-  simple rule matches the spec.
+  simple rule matches the spec. *(Amended 2.10.2: except at the end,
+  below.)*
 
 ### Negative
 
@@ -91,7 +92,7 @@ strings are uninterpreted.
   rules.
 - **No nesting awareness for the rare 4-or-5-quote run that TOML
   permits at the *end* of a basic multi-line string** (e.g.
-  `"""ends with two quotes""""""`). The greedy match closes at the
+  `"""ends with two quotes"""""`). The greedy match closes at the
   first `"""`, leaving the trailing `""` outside the string. Not
   observed in the vidya corpus; if a real file hits it, the fix
   is in the matcher (recognise up-to-two-trailing-quotes), not
@@ -104,3 +105,14 @@ consumer needs to see at the token level, or the trailing-quotes
 edge case actually appears, extend the pair-rule semantics. Until
 then, the simple matcher is correct enough for the corpus and the
 spec's common case.
+
+## Amendment — what the closing run costs (2.10.2)
+
+The content of a multi-line string may end in one or two quotes, directly
+before the closing three. The rule closes at the first three of that run.
+Two left over read as an empty string and do no harm; **one left over
+opens a string**, which runs to the next such quote over the keys between
+them. No string in 2,185 distinct `.toml` files on the development host
+ends so, and one in 2,448 `.cyml` files does, a cyrius test fixture. A
+pair-rule key that lets up to two more of the closer's byte join it would
+settle both; the grammars' headers and the roadmap name the limit.

@@ -14,7 +14,7 @@ the absolute values.
 
 Hardware on which the baseline below was captured: Linux x86_64,
 kernel 7.2.11-arch1-1, toolchain 6.7.18, host load 0.2 – 0.9 (the
-latency table is 2.10.0's, the sizes 2.10.1's; the tables under §History
+latency table is 2.10.0's, the sizes 2.10.2's; the tables under §History
 were captured on earlier kernels and toolchains, the 2.3.0 one on
 7.1.5-arch1-1). Local dev machine, not a controlled
 benchmark host — variance ~±10% between runs.
@@ -25,11 +25,16 @@ benchmark host — variance ~±10% between runs.
 
 | Artifact                    | Size (bytes) | Size (KB) | Notes                                         |
 |-----------------------------|-------------:|----------:|-----------------------------------------------|
-| `build/vyk` (CLI binary)    |    331,848 |   324.1 | Includes 49 compacted grammars (`src/grammar_blobs.cyr` 88,836 bytes) |
-| `build/vyk`, `CYRIUS_DCE=1` |    244,208 |   238.5 | Same tree, dead fns compacted out — **what releases ship**; `scripts/check-size.sh` reports it (a 300 KiB limit from 2.9.0 to 2.9.7; none since, ADR 0029) |
-| `dist/vyakarana.cyr`        |    479,050 |   467.8 | Single-file bundle for `cyrius deps` (9,535 lines by `wc -l`) |
+| `build/vyk` (CLI binary)    |    356,760 |   348.4 | Includes 49 compacted grammars (`src/grammar_blobs.cyr` 99,293 bytes) |
+| `build/vyk`, `CYRIUS_DCE=1` |    264,976 |   258.8 | Same tree, dead fns compacted out — **what releases ship**; `scripts/check-size.sh` reports it (a 300 KiB limit from 2.9.0 to 2.9.7; none since, ADR 0029) |
+| `dist/vyakarana.cyr`        |    517,858 |   505.7 | Single-file bundle for `cyrius deps` (10,104 lines by `wc -l`) |
 
-**Re-captured 2026-12-24 at `2.10.1`, 6.7.24 toolchain.** 2.10.0 →
+**Re-captured 2026-12-25 at `2.10.2`, 6.7.24 toolchain.** 2.10.1 →
+2.10.2: 331,848 → 356,760 (DCE 244,208 → 264,976; the bundle 479,050 →
+517,858): 10,457 bytes of it are grammar text (88,836 → 99,293), the rest the
+lookup tables of the scanner and the loader's checks.
+
+**2026-12-24 at `2.10.1`, 6.7.24 toolchain.** 2.10.0 →
 2.10.1: 416,256 → 331,848 (DCE 317,952 → 244,208), nearly all of it the
 compiler: 2.10.0's own source builds to 331,568 bytes on 6.7.24.
 
@@ -69,6 +74,35 @@ combined-asm-arm and grammar-load-shell faster (−3.1 %, −1.3 %, −3.5 %;
 2.9.0's compacted blobs load faster, ADR 0029). That table was paired at
 a tenth of the iterations on a loaded host, so read ±5 % as level; the
 note below has this arc's paired ratios.
+
+## Bench note (2.10.2, 2026-12-25) — tables instead of trials
+
+`sh scripts/bench-paired.sh -d 20 2.10.1`, both on 6.7.24, host load 43 –
+47, so ratios only; the absolute table is still 2.10.0's:
+
+| Benchmark                  | Median 2.10.2 / 2.10.1 | IQR               |
+|----------------------------|-----------------------:|-------------------|
+| tokenize/shell-small       |                −60.7 % | −62.6 … −56.2 %   |
+| tokenize/rust-small        |                −67.1 % | −68.4 … −64.8 %   |
+| tokenize/json-small        |                −30.5 % | −34.4 … −28.4 %   |
+| tokenize/html-compose      |                −36.0 % | −41.4 … −35.0 %   |
+| detect/path-shell          |                 +3.6 % | −4.4 … +22.7 %    |
+| detect/content-python      |                 −9.7 % | −10.7 … −8.7 %    |
+| detect/combined-asm-arm    |                −90.3 % | −90.6 … −89.2 %   |
+| blob/grammar-load-shell    |                 −3.3 % | −6.4 … +6.5 %     |
+
+path-shell is level within the noise: 292 → 317 instructions a call on the
+2.10.2 audit's count. By instructions, which a loaded host does not move,
+5,615 real files take 0.20 of 2.10.1's in one feed and 0.28 in 64-byte or 4 KB
+chunks (measured before the last merge). html's rules for tags with a `type`
+came after both; a paired run of the tree with and without them has
+html-compose at −7.7 % (IQR −13.0 … +65.0 %), level within the noise. A
+stream of html fed 1 to 16 bytes at a time costs what 2.10.1 cost, 0.85 to
+1.22 times by CPU time, for their longer markers (ADR 0013).
+
+The scanner asks a table which steps can start with the byte at hand, and
+finds a word in an index of its grammar's lists; through 2.10.1 it tried
+every rule at every token and compared every word.
 
 ## Bench note (2.10.1, 2026-12-24) — the 6.7.24 compiler
 

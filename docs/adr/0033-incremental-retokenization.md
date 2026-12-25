@@ -1,6 +1,6 @@
 # 0033 — Incremental retokenization: documents that restart their stream
 
-- **Status:** Accepted (amended 2.9.12: checkpoint thinning, the hold-bound fallback)
+- **Status:** Accepted (amended 2.9.12: checkpoint thinning, the hold-bound fallback; 2.10.2: texts past the stream cap)
 - **Date:** 2026-10-27
 - **Deciders:** 2.9.11 edit-API work (proposed) / user (accepted via the
   2.9.11 roadmap entry)
@@ -85,7 +85,14 @@ on.
    one feed instead, keeping only the first checkpoint. Through 2.9.11 a
    1.17 MB heredoc gave 540,011 tokens against one feed's 11 (reviewer C).
    One feed holds `VYK_STREAM_CAP` (16 MiB) at most; past that, the
-   streamed tokens stand.
+   streamed tokens stand. *(Amended 2.10.2: for a set they did. An edit of
+   such a text returned the tokens of the text before it, with a success
+   count. The one-feed pass now runs only when the text fits; the document
+   remembers that some of its tokens are a drain's reading, and makes the
+   pass when an edit brings the text back under the cap. A set or edit
+   whose tokens do not reach the end of the text — the token buffer could
+   not grow — fails with `VYK_ERR_OVERFLOW` rather than returning a part
+   of it.)*
 6. **Why the result is a single feed's.** By construction an edit's
    tokens are those the restored stream gives for the edited text fed
    in those chunks — the old tokens it keeps are what the same stream

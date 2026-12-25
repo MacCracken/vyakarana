@@ -1,6 +1,6 @@
 # 0015 — Content-based language detection
 
-- **Status:** Accepted
+- **Status:** Accepted (the assembler vote rewritten in 2.10.2, amended below)
 - **Date:** 2026-05-08
 - **Deciders:** RM (1.11.2 cut)
 - **Relates to:** ADR 0001 (extension-based dispatch as the
@@ -86,7 +86,8 @@ count weighted hits.
   ` rsi`, ` rsp`, ` rbp`, `syscall`, `xmm0`.
 
 Higher score wins. Tie / no-signal defaults to `asm_x86_64`
-(preserves the 1.0–1.11.1 behaviour for unannotated asm).
+(preserves the 1.0–1.11.1 behaviour for unannotated asm). *(The signal
+list and the window are 2.10.2's now: last section.)*
 
 The `vyk` CLI now reads the file once, then calls
 `detect_language_combined`. `tokenize_file` was renamed
@@ -193,3 +194,37 @@ strong substrings. 66 of the 1,417 still vote NASM, files with nothing
 decisive in them; all 83 NASM `.asm` files stay nasm. And
 `check-detect.sh` now lets each sniff return only the grammars it
 decides between.)*
+
+## Amendment 2.10.2 — the assembler vote counts words
+
+The vote was 21 substring searches, each counted once. A signal began
+with a blank, so a tab-indented file — most of them — had none, and
+`fstp` voted for AArch64 as `stp`. On 2,419 distinct `.s` / `.S` files,
+labelled by path and checked with GNU as for both machines, 108 of 672
+AArch64 files and 10 of 864 x86 ones went to the wrong grammar.
+
+It is one pass over the words now. A tab equals a blank, a word is matched
+from its start, and every occurrence votes:
+
+- **AArch64** — `.arch armv8` +5; +1 for `x0` – `x30` and `w0` –
+  `w30` as operands, `xzr`, `wzr`, vector registers (`v0.16b`), `ldp`,
+  `stp`, `adrp` and the `b.` conditions.
+- **Not AArch64** — `.intel_syntax`, `.att_syntax` −5; −1 for the `rax` and
+  `eax` families, `%`-prefixed or not, `xmm0`, `ymm0`, `zmm0`, and for
+  `ld`, `sd`, `li`, `la`, `addi`: RISC-V has registers called `x0` – `x31`.
+- No longer signals: `syscall` (mostly in AArch64 comments) and
+  `.arch armv7` (32-bit ARM is not AArch64).
+
+A tie goes to `asm_x86_64` as before. The vote reads the first 4 KB, and
+goes on to 16 KB only while nothing has voted: a long licence header used
+to hide the code. AArch64: 564 → 668 of 672 right; x86: 854 → 864 of 864.
+The four misses rename every register with `#define`.
+
+The `.asm` vote (GNU as or NASM) still reads 4 KB. A `.word` at a line's
+start counts for GNU as unless the whole word (letters, digits, `.`, `_`) is
+followed by `:`, or by a NASM data word and a blank: `.next_1:` is a NASM
+local label and `.x resd 1` a `struc` field. A `.model` line, or a `.code`
+line with no number after it, is MASM, whose `;` comments are NASM's, and
+decides for NASM; `.code 16` and `.code 32` are 32-bit ARM. All 234 real
+`.asm` files on the development host vote NASM. Of 3,625 GNU as files
+renamed to `.asm`, 195 still do, as before.

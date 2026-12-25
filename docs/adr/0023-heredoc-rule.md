@@ -1,6 +1,6 @@
 # 0023 — `heredoc` rule type for here-documents
 
-- **Status:** Accepted — terminator search budget superseded by [ADR 0028](0028-streaming-holds-watches-groups.md) (2.8.0); extended by [ADR 0030](0030-heredoc-computed-closers.md) (2.9.5)
+- **Status:** Accepted — terminator search budget superseded by [ADR 0028](0028-streaming-holds-watches-groups.md) (2.8.0); extended by [ADR 0030](0030-heredoc-computed-closers.md) (2.9.5); amended 2.10.2 (continued lines, arithmetic)
 - **Date:** 2026-10-20
 - **Deciders:** 2.6.0 shell-correctness work (proposed) / user (accepted
   via the pinned 2.6.0 roadmap entry)
@@ -39,7 +39,13 @@ be indented by tabs (`<<-`).
 is a here-string), and not inside an arithmetic `((`…`))` opened
 earlier on the same line: skip the indent marker and blanks, an
 optional `\`, then a delimiter — `'WORD'`, `"WORD"`, or a bare word
-that must begin with a letter or `_` (`1 << 2` is a shift). The opener
+that must begin with a letter or `_` (`1 << 2` is a shift). *(Amended
+2.10.2: a line break inside a compose span ends that line too, and
+parentheses inside a line, pair or inline rule's token do not count.
+The arithmetic test applies only to shell delimiters. With
+`delim = "ident"` — Ruby, PHP — two open parentheses are two calls, and
+`f((a + b), <<~EOS)` opens a heredoc; since 2.9.5 it had been read as a
+shift, and its body as code.)* The opener
 **consumes nothing**: `<<` is still the operator step's token and the
 delimiter its own, so opener lines tokenize exactly as before. If a
 terminator line exists, the heredoc is queued (four per line at most).
@@ -48,7 +54,11 @@ terminator line exists, the heredoc is queued (four per line at most).
 queued body plus its terminator line is ONE `kind` token, in order; a
 whitespace token covers the line break between consecutive bodies. A
 terminator matches exactly, after leading tabs for `<<-`, ignoring one
-trailing CR.
+trailing CR. *(Amended 2.10.2: a line break after an unquoted `\` does not
+count — `cat <<EOF \` and the line after it are one command line, so the
+body starts after the second. Through 2.10.1 that second line was read as
+the body. Shell delimiters only: a Ruby or PHP body starts on the very
+next line.)*
 
 **No terminator, no heredoc.** An opener whose terminator never
 appears is not a heredoc — the bytes stay code. Bash would read to EOF

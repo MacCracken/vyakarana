@@ -4,7 +4,7 @@ How to integrate vyakarana into a downstream Cyrius project
 (owl, cyim, vidya, or anything else that needs to tokenize
 source code).
 
-> **Last updated:** 2026-12-24 (2.10.1)
+> **Last updated:** 2026-12-25 (2.10.2)
 >
 > Audience: implementers writing the *renderer*, *editor*,
 > *theme*, or *content pipeline* that sits on top of vyakarana.
@@ -25,7 +25,7 @@ project's `cyrius.cyml`:
 ```toml
 [deps.vyakarana]
 git     = "https://github.com/MacCracken/vyakarana.git"
-tag     = "2.10.1"
+tag     = "2.10.2"
 modules = ["dist/vyakarana.cyr"]
 ```
 
@@ -99,7 +99,7 @@ fn tokenize_stream_discard_consumed(s)  -> i64            # 2.1.4+; tokens dropp
 # affect, and the result is always the edited text's tokens from
 # scratch. See "Editing" below and ADR 0033.
 fn tokenize_doc_new(lang)               -> doc            # 0 if grammar unknown
-fn tokenize_doc_set(d, src, n)          -> i64            # token count, or VYK_ERR_OVERFLOW
+fn tokenize_doc_set(d, src, n)          -> i64            # token count, or VYK_ERR_OVERFLOW: then the document is empty until the next set
 fn tokenize_doc_edit(d, src, n, at, removed, inserted) -> i64   # same
 fn tokenize_doc_tokens(d)               -> tokenbuf       # the document's tokens
 fn tokenize_doc_changed_first(d)        -> i64            # first changed token index
@@ -151,8 +151,8 @@ need no routing table of your own ([ADR 0031](../adr/0031-detect-language-regist
 
 - the longest declared extension the path ends with, case-sensitive;
 - else a declared filename (`Foofile`, `ci/app.Foofile`, `Foofile.dev`);
-- else, when `src` is given, the `#!` line's interpreter (after `env`
-  and its options), prefix-matched against declared shebangs.
+- else, when `src` is given, the `#!` line's interpreter (after `env`,
+  its options with their arguments, and `NAME=value` words), prefix-matched against declared shebangs.
 
 Ties go to the **first registered** grammar, as name lookup does. The
 function bootstraps the bundled grammars itself, as `has_grammar` does.
@@ -178,7 +178,10 @@ Four properties make that work, and are a contract since 2.10.1
 There is no need to touch `_grammars_bootstrapped` or to load the bundled
 grammars from disk. A file that does not load is skipped
 (`registry_add(0)` adds nothing; through 2.10.0 it crashed the next
-lookup). `list_languages_into` lists an overridden name twice.
+lookup), and `grammar_load` prints no message for it, so tell your user when
+it returns 0. It returns 0 for a file with a syntax error or a rule that
+cannot work; keys and sections it does not know, and everything after a
+`---` line up to the next header, are ignored. `list_languages_into` lists an overridden name twice.
 
 `grammar_load` reads the embedded copy for the exact string
 `grammars/<name>.cyml` of a bundled grammar, and the file for any other
@@ -297,12 +300,15 @@ For interleaved feed + iterate (the actual streaming use case),
 call `_next` in a loop between feeds — drain refills the
 staging incrementally, `_next` returns 0 when no more tokens
 are available right now, and you continue feeding.
+`tokenize_stream_discard_consumed` drops the current token along with
+those before it: read it first, for after the call `_kind`, `_start` and
+`_len` return 0 until the next `_next`.
 
 ### Many inputs in one process
 
 Cyrius's default allocator frees nothing on its own, so neither does
-`tokenize_stream_free`: a new stream for each file leaves about 18 times
-the file's size on the heap every time (a 94 KB Rust file, 1.7 MB). Keep
+`tokenize_stream_free`: a new stream for each file leaves about 10 times
+the file's size on the heap every time (a 96 KB Rust file, 0.9 MB). Keep
 one stream and one tokenbuf, and reset them between inputs (2.10.1,
 [ADR 0034](../adr/0034-reusing-streams-and-registry-order.md)):
 
@@ -320,8 +326,14 @@ tokenize_stream_finish(s, tb);
 
 A reset works from any state, finished or not, and into any grammar.
 After it the stream behaves as a new one, and the heap grows only when an
-input is larger than every one before it. A document (below) already
-reuses its buffers across `tokenize_doc_set`.
+input has more bytes, or more tokens, than every one before it. A document
+(below) already reuses its buffers across `tokenize_doc_set`.
+
+Do not try to win the memory back with an arena. The scanner's scratch
+buffers and the grammar registry live as long as the process, and
+whichever call first needs one allocates it from the allocator in force at
+that moment: reset or free an arena that was pushed (`alloc_push`) while
+any vyakarana function ran, and a later call reads freed memory.
 
 ### The theme contract
 
@@ -421,7 +433,8 @@ if (s == 0) {
 
 `tokenize_stream_feed` returns:
 - `VYK_OK` (0) — bytes accepted.
-- `VYK_ERR_OVERFLOW` (-1) — buffer cap (`VYK_STREAM_CAP`,
+- `VYK_ERR_OVERFLOW` (-1) — memory was refused, the chunk was a null
+  pointer with a length, or the buffer cap (`VYK_STREAM_CAP`,
   16 MiB) would be exceeded. A feed only appends; the rolling
   buffer (2.0.1) compacts on drain. So when you drain (or `_next`)
   between feeds, this bounds the longest *in-progress* span — one

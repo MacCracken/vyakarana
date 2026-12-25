@@ -1,6 +1,6 @@
 # 0030 — Heredoc rule: computed closers and Ruby / PHP terminators
 
-- **Status:** Accepted (extends [ADR 0023](0023-heredoc-rule.md))
+- **Status:** Accepted (extends [ADR 0023](0023-heredoc-rule.md); amended 2.10.2: terraform, openers on one line)
 - **Date:** 2026-10-27
 - **Deciders:** 2.9.5 variable-length-delimiter work (proposed) / user
   (accepted via the 2.9.5 roadmap entry)
@@ -121,3 +121,11 @@ heredocs.
 - Perl (`<<"EOT"`, `<<~EOT`) or Crystal heredocs, with the line options
   above.
 - Swift's `\#` escapes, if a consumer's raw strings close early.
+
+*(Amended 2.10.2: terraform uses the line options — `<<EOT` and `<<-EOT`,
+the terminator indented by blanks in either, blanks allowed after it
+(`term_rest`), an identifier for the delimiter, so a name with a hyphen
+counts up to the hyphen — where a body used to be code, with error
+tokens. And the loader refuses a line heredoc whose `start` holds a line
+break: a body starts on the line after its opener, and such an opener is
+on no one line, so a stream and a single feed read it differently.)*

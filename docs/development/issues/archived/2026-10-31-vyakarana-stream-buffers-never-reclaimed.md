@@ -5,7 +5,7 @@ standalone repro below while drafting this filing.
 **Severity:** Medium. No wrong output, but a silent, unbounded memory cost for any consumer that tokenizes
 more than one input per process. owl shows many files per run, the default on a terminal.
 **Status:** Resolved in vyakarana 2.10.1 (2026-12-24) by the first proposed fix, `tokenize_stream_reset(s, lang)`
-([ADR 0034](../../adr/0034-reusing-streams-and-registry-order.md), which says why not the other two). On this
+([ADR 0034](../../../adr/0034-reusing-streams-and-registry-order.md), which says why not the other two). On this
 input, 60 streams: 104,073,888 B with a new stream each, as filed; 3,279,704 B with one stream reset between
 them, all of it by the first. **A consumer gains this only by calling the reset:** `tokenize_stream_free` still
 gives nothing back, and its comment now says so. The repro below shows the unreset cost and is unchanged.

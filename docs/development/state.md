@@ -8,16 +8,16 @@
 > 2.6.2 it carried a "What X changed" block for every release back to
 > 1.13.0 — trimmed in 2.7.0; the CHANGELOG has all of it.)
 >
-> **Last refresh:** 2026-12-24, at 2.10.1. Read this first, then run the
+> **Last refresh:** 2026-12-25, at 2.10.2. Read this first, then run the
 > gates (CLAUDE.md §Gates) — do not take the "green" below on trust.
 
 ---
 
 ## Current status
 
-- **Version:** `2.10.1` — `VERSION`, `src/version_str.cyr`,
+- **Version:** `2.10.2` — `VERSION`, `src/version_str.cyr`,
   `dist/vyakarana.cyr`, the CHANGELOG header and `docs/man/vyk.1`
-  agree.
+  agree; `scripts/smoke.sh` fails when one does not.
 - **Toolchain pin:** `cyrius = "6.7.24"` in `cyrius.cyml`, the single
   source of truth (CI reads it). The `cyrius` driver dispatches on it
   (`cyrius --version` prints `manifest-pin`); locally,
@@ -41,30 +41,36 @@
   of four stdlib leaves (alloc, string, vec, io). The embedded grammars
   are compacted — comments and blanks outside strings dropped — by a
   POSIX sh + awk generator (ADR 0029); `grammars/` is the readable copy.
-- **Size:** the shipped (`CYRIUS_DCE=1`) `vyk` is 244,208 bytes, the
-  default build 331,848. `scripts/check-size.sh` reports the shipped
+- **Size:** the shipped (`CYRIUS_DCE=1`) `vyk` is 264,976 bytes, the
+  default build 356,760. `scripts/check-size.sh` reports the shipped
   build's size in CI and at release; since 2.9.8 there is no hard limit
   (ADR 0029, amended).
 - **Next release:** none scheduled ([roadmap](./roadmap.md)), and no
-  issue under [`issues/`](./issues/) is open. The last audit is
-  2.9.12's ([report](../audit/2026-10-27-2.9.12-closeout-audit.md)).
+  issue is open (resolved ones are in
+  [`issues/archived/`](./issues/archived/)). The last audit is 2.10.2's
+  ([report](../audit/2026-12-24-2.10.2-hardening-audit.md)).
 
-## Gates (green at 2.10.1, 2026-12-24)
+## Gates (green at 2.10.2, 2026-12-25)
 
-- `cyrius build` OK, 0 warnings · `cyrius test` **1565/1565** · smoke
-  OK (it runs `scripts/check-detect.sh`) · `scripts/lint-fmt.sh`
-  exit 0 (a lint warning fails it; covers `src/` and
-  `scripts/audit/`) · `scripts/check-size.sh` reports · `cyrius fuzz`
-  **6/6** (99 every-offset shapes, on new streams and on one reset
-  between them; `fuzz/retokenize.fcyr` edits every
-  offset of every corpus and 16 short texts at every checkpoint spacing
-  1–12, 320,011 edits, about a minute), also clean under `--poison=ab` and
-  `--bounds` · `cyrius distlib --check` clean.
+- `cyrius build` OK, 0 warnings · `cyrius test` **2910/2910** · smoke
+  OK (it runs `scripts/check-detect.sh`, and holds every place that
+  carries the version to `VERSION`) · `scripts/lint-fmt.sh`
+  exit 0 (a lint warning fails it; covers `src/`, `scripts/audit/`,
+  `fuzz/`, `tests/bcyr/`, and `sh -n` of every script) ·
+  `scripts/check-size.sh` reports · `cyrius fuzz`
+  **8/8**, also clean under `--poison=ab` and `--bounds` · `cyrius distlib
+  --check` clean.
+- What the fuzz harnesses hold: `chunk_invariance` 99 every-offset shapes,
+  on new streams and on one reset between them; `retokenize` edits every
+  offset of every corpus and 21 short texts at every checkpoint spacing
+  1–12, and texts past lowered bounds, 328,021 edits; `consumer_grammar`
+  14,000 cases of generated grammars; `slice` 532,760 windows beside an
+  unreadable page; `detect`, `grammar_load`, `streaming`, `tokenize`.
 - The audit sweeps are in `scripts/audit/` — real-file coverage,
   poison A/B, streaming invariance, mutation fuzz over vidya, whole-file
-  edits (`edit-sweep.sh`, 2.9.11) and a two-binary single-feed A/B
-  (`ab-sweep.sh`, 2.9.12) — with the 2.9.12 audit's clean numbers in its
-  README. Not gates (minutes, real files);
+  edits (`edit-sweep.sh`) and a two-binary single-feed A/B
+  (`ab-sweep.sh`) — with the last audits' clean numbers in its README.
+  `sample.sh` makes their file list, by grammar. Not gates (minutes, real files);
   CI builds the harness and syntax-checks the scripts. A sweep over
   nothing, or a missing path, exits 2.
 
@@ -84,9 +90,10 @@
   and `registry_find_by_name` for a consumer's own `.cyml` (their order
   is a contract, below), and the token buffer (`tokenbuf_*`, the `TK_*`
   kinds). The header of `src/tokenize.cyr` is the authoritative list.
-- **Grammar format:** CYML. Rule types line (with `start_after`,
-  ADR 0022), pair, words, compose, compose_fenced (with `end_indent`,
-  and tags resolved by name, extension or interpreter — ADR 0016),
+- **Grammar format:** CYML. Rule types line and pair (both with
+  `start_after`, ADR 0022), words, compose, compose_fenced (with `end_indent`,
+  `start_after`, and tags resolved by name, extension or interpreter —
+  ADR 0016),
   compose_region (`end_before` or, since 2.9.12, `end_blank` — a blank
   line — optional: run to EOF; `start_after` / `start_inner`, 2.9.9;
   ADR 0019) — a compose body with no end marker runs to EOF too (ADR
@@ -104,7 +111,7 @@
   declare detection (ADR 0025).
 - **`vyk`:** NDJSON or `--theme` ANSI output, `--export-theme`, `-` for
   stdin, exit codes 0–4, input capped at 1 MiB (`VYK_SRC_CAP`); a
-  write failure exits 3. `vyk --help` and `docs/man/vyk.1` are current.
+  write failure or a lack of memory exits 3, the latter with no output. `vyk --help` and `docs/man/vyk.1` are current.
 
 ## Contracts as they stand
 
@@ -115,7 +122,12 @@
   (markdown, html, vue, svelte, cyml) included since 2.8.0 — gated by
   `fuzz/chunk_invariance.fcyr` (8 chunk sizes, two-feed splits every
   37 bytes; 99 shapes at every split offset and in 1-, 2- and 3-byte
-  feeds). The drain commits only what the
+  feeds). It holds for a consumer's grammars too, but for one family: a
+  marker with a line break inside it beside a heredoc rule, or a heredoc
+  `start` that begins with `(`, can still differ
+  (`fuzz/consumer_grammar.fcyr` names what it leaves out; the loader
+  refuses the worst of them, a heredoc `start` with a line break). The
+  drain commits only what the
   scanner reports settled: heredoc and compose holds, groups that
   commit whole, the marker window, watches that wait on new bytes
   (ADR 0028). A `compose` or `compose_region` body still open at the
@@ -152,27 +164,81 @@
   checked both ways (ADR 0025). A `filenames` entry matches an anchored
   ending (`ci/app.Dockerfile`) or `name.` + a suffix that starts with a
   letter and is not a compression, patch or tool suffix
-  (`Makefile.in`, `.bashrc.local`, not `Dockerfile.5.gz` or
-  `.bashrc.swp`). The content sniff is a shebang,
+  (`Makefile.in`, `.bashrc.local`, not `Dockerfile.5.gz`,
+  `.bashrc.swp` or `Gemfile.lock`). 91 suffix routes, 14 file names, 18
+  interpreters. The content sniff is a shebang,
   `<?xml`, `<!DOCTYPE html>`, the `.s` / `.S` asm flavour vote, and the
-  `.asm` GNU as / NASM vote by line-start directives (ADR 0015, amended
-  2.9.12).
+  `.asm` GNU as / NASM vote by line-start directives (ADR 0015).
+- **Characters every grammar treats alike:** form feed and vertical tab
+  are whitespace; a UTF-8 byte order mark at the start of the input, or
+  of an embedded body, is one 3-byte whitespace token, and what follows
+  it reads as the start; an operator that ends in a letter matches only
+  where the word ends (2.10.2).
 
 ## Known limits (coverage holds)
 
-None is scheduled: the 2.9.x arc is closed ([roadmap](./roadmap.md)).
+None is scheduled; the roadmap lists the ones with a known repair
+([roadmap](./roadmap.md)). Each grammar's header has its own.
 
-- **Numbers** (ADR 0026): hex floats, CSS units (`10px` is number +
+- **Quotes in text** (ADR 0022): which bytes may come before an opening
+  quote is a set per grammar, so some strings are missed and some text is
+  still read as one. html: `'` opens only after `=`, `(`, `[` or `,`; xml:
+  only after `=`; a quoted phrase after a blank is a string, and one with
+  no partner runs to the next quote. In a `<script>` whose tag has
+  an attribute other than the usual `type` (ADR 0013), which html reads
+  itself, a single-quoted string after a blank or `:` is punctuation and
+  words (about 55 % of such strings are read), and so is one that starts with
+  a blank after a comma (`f(a," b")`). vue and
+  svelte: a string right after `?` or `!` is not read. yaml and ini: a
+  string glued to a word (`cut -d" "`, `index"0"`) is missed, and its closer
+  can open one, except a single-quoted blank, `,`, `:` or `=` (`-d','`); an
+  ini value that starts with an apostrophe runs to the next one. scss: a
+  `//` glued on both sides (`10px//note`) is code.
+- **Quotes nested in a string's `$(…)` or `${…}`:** shell's
+  `"$(cmd "x")"` and a javascript or typescript template inside a template
+  end the outer string early; elixir's `"#{f("ok?")}"` opens one over the
+  code after it.
+- **Regex literals** are no token in javascript, typescript, ruby and
+  swift (its bare `/…/`): a quote, a backtick or `//` inside one opens a
+  string or comment over the code after it, at worst to the end of the
+  file. The most common of these limits: 43 of 1,453 real JavaScript
+  files, 22 of 1,394 TypeScript ones.
+- **Literals that open a string over code after them:** ruby and crystal
+  percent literals (`%w[it's]`), elixir sigils (`~r/"/`), sql's `$$…$$`
+  bodies and MySQL's `\'`, an apostrophe in an openqasm pragma, a C++ raw
+  string in a `.h` file (read as C), julia's `x'y'`, php's HTML
+  outside `<?php … ?>`, nix's `''${` and `'''` inside `''…''`, ocaml's
+  `{id|…|id}`, haskell's string gaps, python f-strings that reuse their
+  own quote inside `{…}`, and Dockerfile heredoc bodies (read as code).
+- **A closing run of quotes:** a toml or cyml multi-line string, or a
+  kotlin raw string, that ends in a quote of its own closes one early
+  (ADR 0008).
+- **zsh:** a `#` right after `(`, `)`, `|` or `>` (`(#i)`, `${(P)#v}`)
+  starts a comment, as in bash (ADR 0022).
+- **powershell:** `-` continues every identifier, for `Verb-Noun` names,
+  so `$i--` and `$i-1` are one identifier each.
+- **Assembly:** 32-bit ARM goes to asm_x86_64, whose `#` comments swallow
+  its immediates, and neither grammar knows its `@` comments; an AArch64
+  file that renames its registers with `#define` goes there too. In the
+  AArch64 grammar an indented `# comment` is code.
+- **Keywords in the wrong place:** a word is a keyword wherever it stands,
+  so `r#type` (rust), `->readOnly`, `loop` as a cyrius name, scss's `cursor: default` and an LLVM block
+  called `cleanup:` are marked.
+
+- **Numbers** (ADR 0026): hex floats (c, cpp, java, swift, zig, go, lua),
+  CSS units (`10px` is number +
   ident), C++ user-defined literals (`10ms`) and PowerShell multipliers
   (`10kb`) split; so does a trailing dot before another `.`
   (`1..__add__`). Shapes that differ from the reference lexers on odd or
   invalid code (2.9.12 audit): Rust `1.e5` / `1.f32` one number (rustc
   rejects both), Python `1..real` and JS `1..toString()` as `1` `.` `.`,
-  JS `a?.5:1` as `?.` `5`.
+  JS `a?.5:1` as `?.` `5` and `return.5` as `return` `.` `5`. A bare toml
+  key that starts with a digit is a number and an identifier.
 - **String prefixes** are declared per grammar, identifier- or
   symbol-shaped (ADR 0027): Julia string macros other than Base's `raw`
-  / `r` / `b` / `v` are not declared (prefix + string); C# 11 raw strings
-  (`"""…"""`) are not declared. (A C# verbatim string's doubled quote is
+  / `r` / `b` / `v` are not declared (prefix + string); a C# 11 raw string
+  on one line, opened by four quotes, or first in the input splits (one
+  whose three quotes end their line is one string). (A C# verbatim string's doubled quote is
   inside it since 2.9.12; SQL's `''` still splits a string in two.)
 - **The 2.9.9 grammars** (overview.md's table): an MDX expression ends at
   its first `}` (`{ {a: 1} }`, or a `}` inside a template literal in
@@ -181,24 +247,31 @@ None is scheduled: the 2.9.x arc is closed ([roadmap](./roadmap.md)).
   NASM's `h`-suffixed hex splits at its first letter digit (`0Dh` is
   `0` + `Dh`, `0B800h` `0B` + `800h`: a digit-led run settles only at its
   `h`, more lookahead than a stream keeps); Lean's Unicode operators are
-  identifiers.
+  identifiers and join the word beside them (`⟨fun`).
 - **Raw literals and heredocs, what is not read** (ADR 0030): Swift's
   `\#"` escape inside `#"…"#` (`#"\#"#"#` closes at the first `"#`);
   Ruby `<<~` indentation removal and heredoc interpolation (the body is
-  one string, ADR 0003); Perl and Crystal heredocs.
-- **Nested block comments** close at the first `*/` (rust, swift),
+  one string, ADR 0003); Perl and Crystal heredocs; a terraform delimiter
+  with a hyphen (`<<END-OF` ends at `END`). A shift by a name in
+  ruby, `((1<<n)-1)`, reads as a heredoc if a later line is exactly `n`.
+- **Nested block comments** close at the first `*/` (rust, swift, kotlin),
   `-}` (haskell), `-/` (lean), `*)` (ocaml) or `=#` (julia): a pair rule does not
   count depth, so the rest of the outer comment tokenizes as code.
-- **Markdown fences:** `~~~` and four-or-more-backtick fences and
-  indented code blocks are not recognised (ADR 0016); a closer may be
+- **Markdown fences:** `~~~` fences, those of six or more backticks, those
+  of four or five that are indented or quoted, and indented code blocks are
+  not recognised (ADR 0016); a three-backtick closer may be
   indented by any run of spaces, tabs and `>`, so a column-0 fence whose
   body holds an indented ```` ``` ```` line closes there. An opener counts
-  mid-line too, and the scanner sees no containers, so a fence's pairing
+  after a blank or `>` in mid-line too (since 2.10.2 not after anything
+  else), and the scanner sees no containers, so a fence's pairing
   can differ from CommonMark's — which is why a fence with no closer is
   no fence (ADR 0032, amended 2.9.12). Fence tags resolve by name,
   extension or interpreter; aliases such as `c++`, `tsx`, `jsx`, `jsonc`,
   `shellscript`, `golang` and `make` do not, and `asm` resolves to nothing
   (its extension's grammar is the content's to decide).
+- **Markdown code spans** run from one backtick to the next: a span
+  opened by two or more is not one span, and a stray backtick after a
+  blank runs to the next one.
 - **Streaming inside compose regions** goes one level deep (ADR 0032):
   a region open inside a streamed body, a fence (any), and a region whose
   inner grammar is not loaded are held whole until they close.
@@ -231,7 +304,7 @@ its corpus tokenizes with zero `error` tokens.
   (cyrius 6.7.18). All three build and pass their own tests
   against the current bundle, checked in scratch copies through a path
   override. Taking a newer tag is their call.
-- What 2.10.1 lets `owl` drop: `_owl_supplement` (`src/lang.cyr`), whose
+- What 2.10.1 and later let `owl` drop: `_owl_supplement` (`src/lang.cyr`), whose
   nine routes are all here now; the private `_tokenbuf_reset`; and a new
   stream per file, for `tokenize_stream_reset`.
   cyim routes 45 languages and a `plain` fallback itself (`src/lang.cyr`);

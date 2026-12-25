@@ -8,14 +8,25 @@ they take minutes and want real files — but CI builds the harness and
 syntax-checks every script so they do not rot between audits.
 
 Run each from anywhere; each `cd`s to the repo root and builds what it
-needs (the harness is always rebuilt, so a stale one cannot report
-another tree's bugs). FILE arguments may be files, directories
+needs (the harness is always rebuilt, the grammars embedded afresh, so a
+stale one cannot report another tree's bugs — or pass a grammar as it was
+before the last edit, which it did through 2.10.1). FILE arguments may be files, directories
 (searched, skipping `.git/` and `node_modules/`) or `-` for a list of
 paths on stdin; relative paths are taken from where you ran the
 script. A path that does not exist, or an empty list, exits 2 — through
 2.9.0 a mistyped path reported a clean sweep of zero files. Each exits
 1 when it finds a failure. All of them run under dash, mawk and
-busybox as well as bash and gawk.
+busybox as well as bash and gawk (`sample.sh`, 2.10.2: checked with bash,
+gawk and `gawk --posix` only).
+
+`sample.sh [-n N] [-s SEED] DIR...` prints a list of real files for them:
+up to N (default 250) per grammar, routed by the grammars' declared
+extensions and filenames, plus up to N `#!` scripts without an extension.
+Regular, readable files of 1 byte to 1 MiB. One SEED (default 1) gives
+one list on the same tree:
+
+    sh scripts/audit/sample.sh ~/Repos /usr /etc > build/files.list
+    sh scripts/audit/coverage-sweep.sh - < build/files.list
 
 | Script | Checks | Input | Clean at 2.9.12 |
 |---|---|---|---|
@@ -25,6 +36,12 @@ busybox as well as bash and gawk.
 | `ab-sweep.sh` | single-feed output of two `vyk` binaries over the same files: each file whose output or exit differs, with both error-token counts and both largest tokens (a regression with no error token shows in the largest token — 2.9.12 audit, G-A1). Informational: exits 1 only when a binary crashes or times out | real files | 2.9.11 → 2.9.12 over 13,619 files: 68 differ, each traced in the 2.9.12 audit |
 | `edit-sweep.sh` | incremental retokenization (ADR 0033): at every offset of a whole file, an edit — a marker inserted, bytes deleted or replaced — through a `tokenize_doc` document, held to one feed of the edited text, and its undo to the original's. No FILE: every corpus at every offset, at the default checkpoint spacing and at 48 bytes. With FILEs: every 97th offset (`-s`) | corpora, or real files | corpora: 104 runs (529,156 edits), 0 fails; 5,454 real files at `-s 151`, 0 fails |
 | `mutate-fuzz.sh` | mutants of real code (bytes overwritten; quote, comment, heredoc and compose markers inserted; ranges deleted or duplicated) tile their bytes and match one feed under random chunking | vidya's `content/` by default | 976 files, 97,600 mutants (`-i 100`), 0 fails (vidya `9f13e35`) |
+
+`old-toolchains.sh [VERSION ...]` takes no files: it builds and runs a small
+program against `dist/vyakarana.cyr` with the toolchains consumers pin,
+which every gate, on this repo's own pin, cannot see. Run it after `cyrius
+distlib`. Clean at 2.10.2 from 6.6.0 to 6.7.24; it fails at 6.6.0 and
+6.7.18 on the tree before the two repairs its header names.
 
 `scripts/bench-paired.sh` (one level up) is the latency protocol —
 `performance.md` explains it.
@@ -75,7 +92,8 @@ list), and `poison-ab.sh` fails a crash in either leg.
   shell, python, rust, c, php, asm, lean, ruby, c#, swift, lua, cpp,
   zig); edits the 5,454 of the 5,630 that are 64 KB or less, at
   `-s 151`. Any list works; keep the one you used beside the audit
-  report so the next run can repeat it.
+  report so the next run can repeat it. `sample.sh` (above) makes the
+  per-grammar one, which each audit had written again by hand.
 - **vidya** (`../vidya`, or `VIDYA=…`): `mutate-fuzz.sh` prints the
   commit it ran against — that is the snapshot.
 - **`shapes/`**: 45 heredoc shapes from the 2.6.x audit (quoting,

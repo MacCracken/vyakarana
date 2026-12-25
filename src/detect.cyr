@@ -56,12 +56,11 @@ include "src/tokenize.cyr"
 # ── Path dispatch ───────────────────────────
 # Extension and basename matching. Pure cstr suffix tests; no I/O.
 
-# Length-bucketed helpers — Cyrius caps each function at 64
-# returns; splitting by suffix length keeps every helper well
-# under the cap while preserving first-match-wins ordering.
-# The dispatcher in `detect_language` calls them in length order
-# matching the original sequence (longest extensions first
-# would alter behaviour for `.markdown` vs `.md`, etc.).
+# Four helpers, split by suffix length. Their order cannot matter: a
+# suffix starts with its only dot, so a path ends in at most one of them,
+# and where its last dot is says which helper can hold it
+# (`detect_language`). `_detect_short` runs first, on every path: it has
+# the suffixes most source files end in.
 
 fn _detect_short(path, n) {
     if (n >= 3) {
@@ -93,6 +92,15 @@ fn _detect_short(path, n) {
         if (memeq(path + n - 3, ".ml", 3) == 1) { return "ocaml"; }
         if (memeq(path + n - 3, ".hh", 3) == 1) { return "cpp"; }
         if (memeq(path + n - 3, ".mk", 3) == 1) { return "makefile"; }
+    }
+    return 0;
+}
+
+fn _detect_3byte(path, n) {
+    if (n >= 3) {
+        if (memeq(path + n - 3, ".cr", 3) == 1) { return "crystal"; }
+        if (memeq(path + n - 3, ".jl", 3) == 1) { return "julia"; }
+        if (memeq(path + n - 3, ".tf", 3) == 1) { return "terraform"; }
     }
     return 0;
 }
@@ -138,11 +146,13 @@ fn _detect_4byte(path, n) {
         if (memeq(path + n - 4, ".ps1", 4) == 1) { return "powershell"; }
         if (memeq(path + n - 4, ".vue", 4) == 1) { return "vue"; }
         if (memeq(path + n - 4, ".csx", 4) == 1) { return "csharp"; }
-    }
-    if (n >= 3) {
-        if (memeq(path + n - 3, ".cr", 3) == 1) { return "crystal"; }
-        if (memeq(path + n - 3, ".jl", 3) == 1) { return "julia"; }
-        if (memeq(path + n - 3, ".tf", 3) == 1) { return "terraform"; }
+        # A module's and a CommonJS module's TypeScript (no JSX, unlike
+        # `.tsx`); Python stubs and windowed scripts; Zig Object Notation.
+        if (memeq(path + n - 4, ".mts", 4) == 1) { return "typescript"; }
+        if (memeq(path + n - 4, ".cts", 4) == 1) { return "typescript"; }
+        if (memeq(path + n - 4, ".pyi", 4) == 1) { return "python"; }
+        if (memeq(path + n - 4, ".pyw", 4) == 1) { return "python"; }
+        if (memeq(path + n - 4, ".zon", 4) == 1) { return "zig"; }
     }
     return 0;
 }
@@ -170,6 +180,7 @@ fn _detect_5plus(path, n) {
         if (memeq(path + n - 5, ".psm1", 5) == 1) { return "powershell"; }
         if (memeq(path + n - 5, ".psd1", 5) == 1) { return "powershell"; }
         if (memeq(path + n - 5, ".qasm", 5) == 1) { return "openqasm"; }
+        if (memeq(path + n - 5, ".rake", 5) == 1) { return "ruby"; }
     }
     if (n >= 6) {
         if (memeq(path + n - 6, ".swift", 6) == 1) { return "swift"; }
@@ -182,6 +193,8 @@ fn _detect_5plus(path, n) {
     }
     if (n >= 8) {
         if (memeq(path + n - 8, ".graphql", 8) == 1) { return "graphql"; }
+        if (memeq(path + n - 8, ".gemspec", 8) == 1) { return "ruby"; }
+        if (memeq(path + n - 8, ".podspec", 8) == 1) { return "ruby"; }
     }
     if (n >= 9) {
         if (memeq(path + n - 9, ".markdown", 9) == 1) { return "markdown"; }
@@ -213,12 +226,9 @@ fn _detect_fname(path, n, name) {
             if ((pb == 47) || (pb == 46) || (pb == 45) || (pb == 95)) { return 1; }
         }
     }
+    if (nl + 1 >= n) { return 0; }
     var b = n;
-    var looking = 1;
-    while ((b > 0) && (looking == 1)) {
-        if (load8(path + b - 1) == 47) { looking = 0; }   # '/'
-        if (looking == 1) { b = b - 1; }
-    }
+    while ((b > 0) && (load8(path + b - 1) != 47)) { b = b - 1; }   # '/'
     if (b + nl + 1 >= n) { return 0; }
     if (memeq(path + b, name, nl) == 0) { return 0; }
     if (load8(path + b + nl) != 46) { return 0; }         # '.'
@@ -233,41 +243,29 @@ fn _detect_fname(path, n, name) {
 # 1 if the `len` bytes at `s` (no dot) name a compressed, patch or tool
 # file rather than a variant of a build file, ignoring ASCII case.
 fn _detect_tool_suffix(s, len) {
-    if (_detect_ieq(s, len, "gz") == 1) { return 1; }
-    if (_detect_ieq(s, len, "bz2") == 1) { return 1; }
-    if (_detect_ieq(s, len, "xz") == 1) { return 1; }
-    if (_detect_ieq(s, len, "zst") == 1) { return 1; }
-    if (_detect_ieq(s, len, "lz") == 1) { return 1; }
-    if (_detect_ieq(s, len, "lz4") == 1) { return 1; }
-    if (_detect_ieq(s, len, "lzma") == 1) { return 1; }
-    if (_detect_ieq(s, len, "z") == 1) { return 1; }
-    if (_detect_ieq(s, len, "br") == 1) { return 1; }
-    if (_detect_ieq(s, len, "zip") == 1) { return 1; }
-    if (_detect_ieq(s, len, "7z") == 1) { return 1; }
-    if (_detect_ieq(s, len, "tar") == 1) { return 1; }
-    if (_detect_ieq(s, len, "tgz") == 1) { return 1; }
-    if (_detect_ieq(s, len, "rej") == 1) { return 1; }
-    if (_detect_ieq(s, len, "patch") == 1) { return 1; }
-    if (_detect_ieq(s, len, "diff") == 1) { return 1; }
-    if (_detect_ieq(s, len, "dockerignore") == 1) { return 1; }   # BuildKit's per-Dockerfile ignore file
-    if (_detect_ieq(s, len, "cmake") == 1) { return 1; }          # CMake's generated Makefile.cmake
-    if (_detect_ieq(s, len, "swp") == 1) { return 1; }            # vim's swap file of a dotfile: `.bashrc.swp`
-    if (_detect_ieq(s, len, "swo") == 1) { return 1; }
-    if (_detect_ieq(s, len, "zwc") == 1) { return 1; }            # zcompile's bytecode: `.zshrc.zwc`
+    if (_ascii_ieq(s, len, "gz") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "bz2") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "xz") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "zst") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "lz") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "lz4") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "lzma") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "z") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "br") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "zip") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "7z") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "tar") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "tgz") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "rej") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "patch") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "diff") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "dockerignore") == 1) { return 1; }   # BuildKit's per-Dockerfile ignore file
+    if (_ascii_ieq(s, len, "cmake") == 1) { return 1; }          # CMake's generated Makefile.cmake
+    if (_ascii_ieq(s, len, "swp") == 1) { return 1; }            # vim's swap file of a dotfile: `.bashrc.swp`
+    if (_ascii_ieq(s, len, "swo") == 1) { return 1; }
+    if (_ascii_ieq(s, len, "zwc") == 1) { return 1; }            # zcompile's bytecode: `.zshrc.zwc`
+    if (_ascii_ieq(s, len, "lock") == 1) { return 1; }           # what a tool resolved: `Gemfile.lock` is no Ruby
     return 0;
-}
-
-# 1 if the `len` bytes at `s` are cstr `w` (lower case), ignoring ASCII case.
-fn _detect_ieq(s, len, w) {
-    if (len != strlen(w)) { return 0; }
-    var i = 0;
-    while (i < len) {
-        var c = load8(s + i);
-        if ((c >= 65) && (c <= 90)) { c = c + 32; }
-        if (c != load8(w + i)) { return 0; }
-        i = i + 1;
-    }
-    return 1;
 }
 
 fn _detect_basename(path, n) {
@@ -283,6 +281,11 @@ fn _detect_basename(path, n) {
     if (_detect_fname(path, n, ".zshrc") == 1) { return "shell"; }
     if (_detect_fname(path, n, ".profile") == 1) { return "shell"; }
     if (_detect_fname(path, n, ".zprofile") == 1) { return "shell"; }
+    # Ruby's build files, which are Ruby with no extension.
+    if (_detect_fname(path, n, "Rakefile") == 1) { return "ruby"; }
+    if (_detect_fname(path, n, "Gemfile") == 1) { return "ruby"; }
+    if (_detect_fname(path, n, "Podfile") == 1) { return "ruby"; }
+    if (_detect_fname(path, n, "Vagrantfile") == 1) { return "ruby"; }
     return 0;
 }
 
@@ -293,17 +296,26 @@ fn detect_language(path) {
     var n = strlen(path);
     var r = _detect_short(path, n);
     if (r != 0) { return r; }
-    r = _detect_4byte(path, n);
-    if (r != 0) { return r; }
-    r = _detect_5plus(path, n);
-    if (r != 0) { return r; }
+    # The other suffixes start at a dot three bytes or more from the end, in
+    # the last component. With none there only a file name can route the path.
+    var d = n - 3;
+    while ((d >= 0) && (load8(path + d) != 46) && (load8(path + d) != 47)) { d = d - 1; }
+    if (d >= 0) {
+        if (load8(path + d) == 46) {
+            if (n - d == 3) { r = _detect_3byte(path, n); }
+            if (n - d == 4) { r = _detect_4byte(path, n); }
+            if (n - d > 4) { r = _detect_5plus(path, n); }
+            if (r != 0) { return r; }
+        }
+    }
     return _detect_basename(path, n);
 }
 
 # ── Content sniffing ────────────────────────
 # Pure byte-pattern detection. Caller supplies `src` + `src_len`;
-# we never look outside the buffer. Length-bounded prefix checks
-# mean the worst case is a fixed scan over the first ~4KB.
+# we never look outside the buffer. The signature peek reads the first
+# bytes, the shebang sniff the first line, the NASM vote the first 4 KB
+# and the CPU vote the first 4 KB, or 16 KB when those say nothing.
 
 # Strip a leading UTF-8 BOM (`EF BB BF`) — return offset of next
 # byte. Some editors auto-prepend a BOM; without skipping it we'd
@@ -331,38 +343,49 @@ fn _detect_index_of(src, src_len, start, needle) {
     if (nl == 0) { return start; }
     if (start + nl > src_len) { return (0 - 1); }
     var limit = src_len - nl;
+    var n0 = load8(needle);
     var i = start;
     while (i <= limit) {
-        if (memeq(src + i, needle, nl) == 1) { return i; }
+        if ((load8(src + i) == n0) && (memeq(src + i, needle, nl) == 1)) { return i; }
         i = i + 1;
     }
     return (0 - 1);
 }
 
-# Shebang interp lookup. `src[0..2] == "#!"`. The interpreter is
-# the FIRST word of the first line, and within it the basename (the
-# part after its last '/'): `#!/usr/bin/python3 -u` → `python3`.
-# `env` defers to the next word that is not an `env` option
-# (`#!/usr/bin/env -S python3 -u` → `python3`). The name is then
-# prefix-matched, so trailing version digits (`python3`, `bash5`)
-# still land.
+# Past the spaces and tabs at `p`.
+fn _detect_blanks(src, src_len, p) {
+    while ((p < src_len) && ((load8(src + p) == 32) || (load8(src + p) == 9))) { p = p + 1; }
+    return p;
+}
+
+# The end of the word at `p`: the first space, tab or LF, or `src_len`.
+# Leaves its basename's start, past its last '/', in `_detect_w_base`, and
+# 1 in `_detect_w_eq` when it holds a '='.
+var _detect_w_base = 0;
+var _detect_w_eq = 0;
+fn _detect_word(src, src_len, p) {
+    _detect_w_base = p;
+    _detect_w_eq = 0;
+    while (p < src_len) {
+        var b = load8(src + p);
+        if ((b == 32) || (b == 9) || (b == 10)) { return p; }
+        if (b == 47) { _detect_w_base = p + 1; }
+        if (b == 61) { _detect_w_eq = 1; }
+        p = p + 1;
+    }
+    return p;
+}
+
+# The interpreter a `#!` line names. It is the first word of the first
+# line, and within it the basename: `#!/usr/bin/python3 -u` → `python3`,
+# never an argument. `env` defers to the command it runs, past its options
+# and its `NAME=value`s: `#!/usr/bin/env -S python3 -u` → `python3`. A CR
+# is part of the word.
 #
-# 2.3.4 fixed the interpreter rule — the pre-2.3.4 scan took the
-# last '/' OR space on the whole line, so any interpreter ARGUMENT
-# won: `#!/bin/bash -e` resolved to `-e` and detection failed. That
-# fix walked each word three times (line end, word end, basename)
-# through two helper calls apiece, and cost ~30% on the
-# `detect/content-python` bench row. 2.5.1 keeps the 2.3.4 answers
-# exactly and walks each word ONCE: a single loop stops at the first
-# space / tab / LF (or `src_len`) and records the last '/' on the
-# way, so the separate first-line scan is gone too — LF is just
-# another word terminator. Whitespace is space and tab only; a CR
-# stays part of the word, as before. 2.5.1 also accepts whitespace
-# between `#!` and the interpreter (`#! /bin/sh`), see below.
-# The interpreter a `#!` line names: the offset of its basename — past
-# any directory, and past `env` and its options — with its length in
-# `_detect_iw_len`; -1 when there is none. Shared by `_detect_shebang`
-# and `detect_language_registered` (2.9.8), so both read a line alike.
+# Returns the offset of that basename with its length in `_detect_iw_len`,
+# or -1 when the line names none. Shared by `_detect_shebang` and
+# `detect_language_registered`, so both read a line alike; each matches the
+# name by prefix, so trailing version digits (`python3`, `bash5`) land.
 var _detect_iw_len = 0;
 fn _detect_interp(src, src_len) {
     _detect_iw_len = 0;
@@ -370,74 +393,95 @@ fn _detect_interp(src, src_len) {
     if (load8(src) != 35) { return (0 - 1); }      # '#'
     if (load8(src + 1) != 33) { return (0 - 1); }  # '!'
 
-    # Spaces / tabs between `#!` and the interpreter are allowed —
-    # the kernel skips them (`#! /bin/sh`). 2.3.4 took the empty
-    # word before the space and detection failed; the pre-2.3.4 scan
-    # had handled it by accident. Fixed 2.5.1.
-    var p = 2;
-    var lead_ws = 1;
-    while ((p < src_len) && (lead_ws == 1)) {
-        var w = load8(src + p);
-        if ((w != 32) && (w != 9)) { lead_ws = 0; }
-        if (lead_ws == 1) { p = p + 1; }
-    }
-
-    # First word: [p, word_end); word_start just past its last '/'.
-    var word_start = p;
-    var in_word = 1;
-    while ((p < src_len) && (in_word == 1)) {
-        var b = load8(src + p);
-        if ((b == 32) || (b == 9) || (b == 10)) { in_word = 0; }
-        if (in_word == 1) {
-            if (b == 47) { word_start = p + 1; }
-            p = p + 1;
-        }
-    }
-    var word_end = p;
+    # Blanks between `#!` and the interpreter: the kernel skips them
+    # (`#! /bin/sh`).
+    var word_end = _detect_word(src, src_len, _detect_blanks(src, src_len, 2));
+    var word_start = _detect_w_base;
     var wlen = word_end - word_start;
 
-    # `env` — the real interpreter is the next word, skipping any
-    # options `env` itself takes (`env -S python3 -u`, `env -i sh`).
+    # `env` — the real interpreter is the first word that is neither one
+    # of `env`'s own options, nor an option's argument, nor a
+    # `NAME=value` (`env -S -u LANG PYTHONUNBUFFERED=1 python3 -u`).
     # Reaching LF or the end of input first means there is none.
     if ((wlen == 3) && (memeq(src + word_start, "env", 3) == 1)) {
         var j = word_end;
+        var skip = 0;                                  # 1: the next word is an option's argument
         var looking = 1;
         while (looking == 1) {
-            var in_ws = 1;
-            while ((j < src_len) && (in_ws == 1)) {
-                var c = load8(src + j);
-                if ((c != 32) && (c != 9)) { in_ws = 0; }
-                if (in_ws == 1) { j = j + 1; }
-            }
+            j = _detect_blanks(src, src_len, j);
             if (j >= src_len) { return (0 - 1); }
-            # Latch the option test BEFORE `j` moves: re-reading
-            # `load8(src + j)` after `j = q` would test the byte at
-            # the new position. Same two-`if` hazard as
-            # `_ds_scan_tag`.
             var lead = load8(src + j);
-            if (lead == 10) { return (0 - 1); }
-            var base = j;
-            var q = j;
-            var in_w = 1;
-            while ((q < src_len) && (in_w == 1)) {
-                var d = load8(src + q);
-                if ((d == 32) || (d == 9) || (d == 10)) { in_w = 0; }
-                if (in_w == 1) {
-                    if (d == 47) { base = q + 1; }
-                    q = q + 1;
-                }
+            if ((lead == 45) && (skip == 0)) {
+                j = _detect_env_split(src, src_len, j);
+                lead = load8(src + j);
             }
-            if (lead == 45) { j = q; }               # '-' option
-            if (lead != 45) {
-                word_start = base;
+            if (lead == 10) { return (0 - 1); }
+            var q = _detect_word(src, src_len, j);
+            if ((skip == 0) && (lead != 45) && (_detect_w_eq == 0)) {
+                word_start = _detect_w_base;
                 word_end = q;
                 looking = 0;
             }
+            if (skip == 1) {
+                skip = 0;
+            } else {
+                if (lead == 45) { skip = _detect_env_arg(src + j, q - j); }
+            }
+            j = q;
         }
         wlen = word_end - word_start;
     }
     _detect_iw_len = wlen;
     return word_start;
+}
+
+# 1 if the `env` option word `w` of `n` bytes takes the next word as its
+# argument: `-u NAME`, `-C DIR`, `-a ARG0` and BSD's `-P PATH`, alone or
+# last in a cluster of flags (`-iu`), and the long forms without a `=`.
+fn _detect_env_arg(w, n) {
+    if (n < 2) { return 0; }
+    if (load8(w + 1) == 45) {
+        if ((n == 7) && (memeq(w, "--unset", 7) == 1)) { return 1; }
+        if ((n == 7) && (memeq(w, "--chdir", 7) == 1)) { return 1; }
+        if ((n == 7) && (memeq(w, "--argv0", 7) == 1)) { return 1; }
+        return 0;
+    }
+    var i = 1;
+    while (i < n - 1) {
+        var f = load8(w + i);
+        # A letter other than `-i`, `-v` and `-0` has its argument in
+        # the word already.
+        if ((f != 105) && (f != 118) && (f != 48)) { return 0; }
+        i = i + 1;
+    }
+    var l = load8(w + n - 1);
+    if ((l == 117) || (l == 67) || (l == 97) || (l == 80)) { return 1; }
+    return 0;
+}
+
+# `env -Spython3 -u`, `env --split-string=python3 -u`: the words `-S`
+# splits can start in its own word. Returns where they do, or `j` for any
+# other option word.
+fn _detect_env_split(src, src_len, j) {
+    var i = j + 1;
+    if (_detect_starts_with(src, src_len, j, "--split-string=") == 1) {
+        i = j + 15;
+        if (i >= src_len) { return j; }
+        var w = load8(src + i);
+        if ((w == 32) || (w == 9) || (w == 10)) { return j; }
+        return i;
+    }
+    var flag = 1;
+    while ((i < src_len) && (flag == 1)) {
+        var f = load8(src + i);
+        if ((f != 105) && (f != 118) && (f != 48)) { flag = 0; }
+        if (flag == 1) { i = i + 1; }
+    }
+    if (i + 1 >= src_len) { return j; }
+    if (load8(src + i) != 83) { return j; }
+    var c = load8(src + i + 1);
+    if ((c == 32) || (c == 9) || (c == 10)) { return j; }
+    return i + 1;
 }
 
 fn _detect_shebang(src, src_len) {
@@ -492,6 +536,10 @@ fn _detect_shebang(src, src_len) {
         if ((wlen >= 4) && (memeq(src + word_start, "node", 4) == 1)) { return "javascript"; }
         return 0;
     }
+    if (c0 == 107) {                                   # k
+        if ((wlen >= 6) && (memeq(src + word_start, "kotlin", 6) == 1)) { return "kotlin"; }
+        return 0;
+    }
     if (c0 == 114) {                                   # r
         if ((wlen >= 4) && (memeq(src + word_start, "ruby", 4) == 1)) { return "ruby"; }
         if ((wlen >= 11) && (memeq(src + word_start, "rust-script", 11) == 1)) { return "rust"; }
@@ -527,54 +575,156 @@ fn _detect_signature(src, src_len, start) {
     return 0;
 }
 
-# Asm flavor scoring — counts ARM-vs-x86_64 signal hits in the
-# first 4KB (or src_len, whichever is smaller). Returns:
-#   "asm_aarch64" — ARM signals dominate
-#   "asm_x86_64"  — x86 signals dominate (or tied / no signals)
-# Tied / no-signal case defaults to x86_64 because that's the
-# legacy default for `.s` / `.S` extensions (preserves 1.0–1.11.1
-# behaviour for unannotated asm).
+# AArch64 or not, for a file known to be GNU as (ADR 0015): the words of
+# the source vote, one per occurrence (`_detect_asm_word`). Only AArch64
+# has a grammar of its own — `#` is an immediate there; x86 and every
+# other CPU goes to `asm_x86_64`, whose `#` starts a comment, and so does
+# a tie. Comments vote too: code that is commented out names the CPU, and
+# the few registers named in prose are outvoted.
+#
+# The first 4 KB vote. A file that opens with a page of constants and
+# comments may name no register or mnemonic there, so while nothing has
+# voted the scan goes on, to 16 KB at most.
 fn _detect_asm_flavor(src, src_len) {
-    var arm_score = 0;
-    var x86_score = 0;
-    var scan_end = src_len;
-    if (scan_end > 4096) { scan_end = 4096; }
-
-    # ARM signals.
-    if (_detect_index_of(src, scan_end, 0, ".arch armv8") >= 0) { arm_score = arm_score + 5; }
-    if (_detect_index_of(src, scan_end, 0, ".arch armv7") >= 0) { arm_score = arm_score + 5; }
-    if (_detect_index_of(src, scan_end, 0, "b.eq") >= 0)        { arm_score = arm_score + 3; }
-    if (_detect_index_of(src, scan_end, 0, "b.ne") >= 0)        { arm_score = arm_score + 3; }
-    if (_detect_index_of(src, scan_end, 0, "ldp ") >= 0)        { arm_score = arm_score + 2; }
-    if (_detect_index_of(src, scan_end, 0, "stp ") >= 0)        { arm_score = arm_score + 2; }
-    if (_detect_index_of(src, scan_end, 0, " x0,") >= 0)        { arm_score = arm_score + 1; }
-    if (_detect_index_of(src, scan_end, 0, " x1,") >= 0)        { arm_score = arm_score + 1; }
-    if (_detect_index_of(src, scan_end, 0, " w0,") >= 0)        { arm_score = arm_score + 1; }
-    if (_detect_index_of(src, scan_end, 0, " w1,") >= 0)        { arm_score = arm_score + 1; }
-    if (_detect_index_of(src, scan_end, 0, "xzr") >= 0)         { arm_score = arm_score + 1; }
-    if (_detect_index_of(src, scan_end, 0, "wzr") >= 0)         { arm_score = arm_score + 1; }
-
-    # x86_64 signals.
-    if (_detect_index_of(src, scan_end, 0, ".intel_syntax") >= 0) { x86_score = x86_score + 5; }
-    if (_detect_index_of(src, scan_end, 0, ".att_syntax") >= 0)   { x86_score = x86_score + 5; }
-    if (_detect_index_of(src, scan_end, 0, " rax") >= 0)          { x86_score = x86_score + 1; }
-    if (_detect_index_of(src, scan_end, 0, " rdi") >= 0)          { x86_score = x86_score + 1; }
-    if (_detect_index_of(src, scan_end, 0, " rsi") >= 0)          { x86_score = x86_score + 1; }
-    if (_detect_index_of(src, scan_end, 0, " rsp") >= 0)          { x86_score = x86_score + 1; }
-    if (_detect_index_of(src, scan_end, 0, " rbp") >= 0)          { x86_score = x86_score + 1; }
-    if (_detect_index_of(src, scan_end, 0, "syscall") >= 0)       { x86_score = x86_score + 1; }
-    if (_detect_index_of(src, scan_end, 0, "xmm0") >= 0)          { x86_score = x86_score + 1; }
-
-    if (arm_score > x86_score) { return "asm_aarch64"; }
+    var arm = 0;
+    var other = 0;
+    var e = src_len;
+    if (e > 16384) { e = 16384; }
+    var p = 0;
+    while ((p < e) && ((p < 4096) || (arm + other == 0))) {
+        var b = load8(src + p);
+        if (_detect_asm_byte(b) == 1) {
+            var q = p + 1;
+            while ((q < e) && (_detect_asm_byte(load8(src + q)) == 1)) { q = q + 1; }
+            var v = _detect_asm_word(src, p, q, e);
+            if (v > 0) { arm = arm + v; }
+            if (v < 0) { other = other - v; }
+            p = q;
+        } else {
+            p = p + 1;
+        }
+    }
+    if (arm > other) { return "asm_aarch64"; }
     return "asm_x86_64";
+}
+
+# 1 for a byte of an assembler word: a letter, a digit, `.` or `_`.
+fn _detect_asm_byte(b) {
+    if ((b >= 97) && (b <= 122)) { return 1; }
+    if ((b >= 48) && (b <= 57)) { return 1; }
+    if ((b == 46) || (b == 95)) { return 1; }
+    if ((b >= 65) && (b <= 90)) { return 1; }
+    return 0;
+}
+
+# The vote of the word src[p, q): above 0 for AArch64, below 0 for x86 or
+# another CPU, 0 for a word that says nothing. A blank is a space or a tab.
+#   +5  `.arch armv8`                   -5  `.intel_syntax`, `.att_syntax`
+#   +1  `x0`..`x30`, `w0`..`w30` as an operand (after a blank, `,`, `[`
+#       or `{`; before `,` or `]`), `xzr`, `wzr`, `v0.16b`
+#   +1  `ldp`, `stp`, `adrp`, `b.eq` and the other `b.` conditions,
+#       between blanks
+#   -1  `rax` `eax` and their family, `xmm0`, `ymm0`, `zmm0`
+#   -1  `ld`, `sd`, `li`, `la`, `addi` between blanks: RISC-V, whose
+#       registers are `x0`..`x31` too, and PowerPC and MIPS
+# 32-bit ARM gets no vote: `@` starts a comment there, which neither
+# grammar knows, and asm_x86_64 reads more of its real files right.
+fn _detect_asm_word(src, p, q, e) {
+    var n = q - p;
+    if ((n < 2) || (n > 13)) { return 0; }
+    var s = src + p;
+    var b0 = load8(s);
+    var b1 = load8(s + 1);
+    var pb = 10;                                       # the byte before; LF at the start
+    if (p > 0) { pb = load8(s - 1); }
+    var nb = 10;                                       # the byte after; LF at the end
+    if (q < e) { nb = load8(src + q); }
+
+    if (b0 == 46) {                                    # `.`
+        if ((n == 5) && (memeq(s, ".arch", 5) == 1)) {
+            while ((q < e) && ((load8(src + q) == 32) || (load8(src + q) == 9))) { q = q + 1; }
+            if (_detect_starts_with(src, e, q, "armv8") == 1) { return 5; }
+        }
+        if ((n == 13) && (memeq(s, ".intel_syntax", 13) == 1)) { return (0 - 5); }
+        if ((n == 11) && (memeq(s, ".att_syntax", 11) == 1)) { return (0 - 5); }
+        return 0;
+    }
+
+    if ((b0 == 120) || (b0 == 119)) {                  # x, w
+        if ((n == 3) && (memeq(s + 1, "zr", 2) == 1)) { return 1; }
+        if ((n == 4) && (memeq(s, "xmm0", 4) == 1)) { return (0 - 1); }
+        if ((b1 < 48) || (b1 > 57) || (n > 3)) { return 0; }
+        if (n == 3) {
+            var b2 = load8(s + 2);
+            if ((b2 < 48) || (b2 > 57)) { return 0; }
+            if ((b1 - 48) * 10 + b2 - 48 > 30) { return 0; }
+        }
+        if ((pb != 32) && (pb != 9) && (pb != 44) && (pb != 91) && (pb != 123)) { return 0; }
+        if ((nb != 44) && (nb != 93)) { return 0; }
+        return 1;
+    }
+
+    if (n == 3) {
+        if ((b0 == 114) || (b0 == 101)) {              # r, e
+            var c = load8(s + 2);
+            if (c == 120) {                            # rax rbx rcx rdx
+                if ((b1 >= 97) && (b1 <= 100)) { return (0 - 1); }
+            }
+            if ((c == 105) && ((b1 == 115) || (b1 == 100))) { return (0 - 1); }   # rsi rdi
+            if ((c == 112) && ((b1 == 115) || (b1 == 98))) { return (0 - 1); }    # rsp rbp
+            return 0;
+        }
+    }
+    if ((n == 4) && ((b0 == 121) || (b0 == 122))) {    # y, z
+        if (memeq(s + 1, "mm0", 3) == 1) { return (0 - 1); }
+        return 0;
+    }
+    if ((b0 == 118) && (b1 >= 48) && (b1 <= 57)) {     # v
+        # `v0.16b`, `v31.4S`, `v0.s[1]`: a dot, a count or none, and one
+        # of b, h, s and d.
+        var l = load8(src + q - 1) | 32;
+        if ((l != 98) && (l != 104) && (l != 115) && (l != 100)) { return 0; }
+        var d = 2;
+        if (load8(s + d) != 46) { d = 3; }
+        if ((n < d + 2) || (n > d + 4)) { return 0; }
+        if (load8(s + d) != 46) { return 0; }
+        d = d + 1;
+        while (d < n - 1) {
+            if ((load8(s + d) < 48) || (load8(s + d) > 57)) { return 0; }
+            d = d + 1;
+        }
+        return 1;
+    }
+
+    # Mnemonics: a blank on both sides, or the line's start before.
+    if ((nb != 32) && (nb != 9)) { return 0; }
+    if ((pb != 32) && (pb != 9) && (pb != 10)) { return 0; }
+    if ((b0 == 98) && (b1 == 46)) {                    # b.
+        if ((n == 4) && (_detect_is_lower(load8(s + 2)) == 1)) { return 1; }
+        return 0;
+    }
+    if (n == 3) {
+        if ((memeq(s, "ldp", 3) == 1) || (memeq(s, "stp", 3) == 1)) { return 1; }
+        return 0;
+    }
+    if (n == 4) {
+        if (memeq(s, "adrp", 4) == 1) { return 1; }
+        if (memeq(s, "addi", 4) == 1) { return (0 - 1); }
+        return 0;
+    }
+    if (n == 2) {
+        if ((b0 == 108) && ((b1 == 100) || (b1 == 105) || (b1 == 97))) { return (0 - 1); }   # ld li la
+        if ((b0 == 115) && (b1 == 100)) { return (0 - 1); }                                  # sd
+    }
+    return 0;
 }
 
 # NASM or GNU as, for a file that path dispatch called `nasm` (ADR 0015,
 # amended 2.9.9): GAS's `.directives` and AT&T `%`-registers against
-# NASM's bare directives, `%` preprocessor and `;` comments, in the first
-# 4 KB. GAS must win outright — `.asm` is NASM's by default — and then
-# the asm flavour vote picks x86-64 or AArch64. A `.nasm` file votes
-# too: NASM signals keep it NASM.
+# NASM's bare directives, `%` preprocessor and `;` comments, and MASM's
+# `.model` and `.code`, in the first 4 KB. GAS must win outright — `.asm`
+# is NASM's by default — and then the asm flavour vote picks x86-64 or
+# AArch64. A `.nasm` file votes too: NASM signals keep it NASM.
 fn _detect_gas_or_nasm(src, src_len) {
     var gas = 0;
     var nasm = 0;
@@ -608,9 +758,12 @@ fn _detect_gas_or_nasm(src, src_len) {
     return "nasm";
 }
 
-# Lines of src[0, e) that start, after blanks, with a GAS directive (a
-# `.` word not followed by `:` — `.loop:` is a NASM local label) or a NASM
-# one; each count capped at 20.
+# Lines of src[0, e) that start, after blanks, with a GAS directive or a
+# NASM one; each count capped at 20. A `.` word followed by `:` or by a
+# NASM data word is a NASM local label, not a directive (`.loop:`,
+# `.next_1:`, the `struc` field `.x resd 1`). A MASM file's own line
+# (`_detect_masm_line`) sets NASM's count to the cap: MASM's other dot
+# words (`.data`, `.if`, `.pushreg`) look like GAS's, and outnumber it.
 var _da_gas_lines = 0;
 var _da_nasm_lines = 0;
 
@@ -622,11 +775,17 @@ fn _detect_asm_lines(src, e) {
         while ((p < e) && ((load8(src + p) == 32) || (load8(src + p) == 9))) { p = p + 1; }
         if (p < e) {
             var b = load8(src + p);
-            if ((b == 46) && (p + 1 < e)) {
+            if (b == 46) {
                 var w = p + 1;
-                while ((w < e) && (_detect_is_lower(load8(src + w)) == 1)) { w = w + 1; }
-                if ((w > p + 1) && ((w >= e) || (load8(src + w) != 58))) {
-                    if (_da_gas_lines < 20) { _da_gas_lines = _da_gas_lines + 1; }
+                while ((w < e) && (_detect_asm_byte(load8(src + w)) == 1)) { w = w + 1; }
+                if ((w >= e) || (load8(src + w) != 58)) {
+                    if (_detect_masm_line(src, e, p, w) == 1) {
+                        _da_nasm_lines = 20;
+                    } else {
+                        if ((w > p + 1) && (_detect_is_lower(load8(src + p + 1)) == 1) && (_da_gas_lines < 20)) {
+                            if (_detect_nasm_data(src, e, w) == 0) { _da_gas_lines = _da_gas_lines + 1; }
+                        }
+                    }
                 }
             }
             if (b == 37) {
@@ -641,6 +800,36 @@ fn _detect_asm_lines(src, e) {
         while ((p < e) && (load8(src + p) != 10)) { p = p + 1; }
         p = p + 1;
     }
+    return 0;
+}
+
+# 1 if the word src[p, w) heads a MASM line, in any case: `.model`, or
+# `.code` without the number of 32-bit ARM's `.code 16`. GNU as has
+# neither. MASM's comments start with `;`, as in nasm.cyml and not in the
+# GAS grammars.
+fn _detect_masm_line(src, e, p, w) {
+    if (_ascii_ieq(src + p, w - p, ".model") == 1) { return 1; }
+    if (_ascii_ieq(src + p, w - p, ".code") == 0) { return 0; }
+    while ((w < e) && ((load8(src + w) == 32) || (load8(src + w) == 9))) { w = w + 1; }
+    if (w >= e) { return 0; }
+    if ((load8(src + w) >= 48) && (load8(src + w) <= 57)) { return 0; }
+    return 1;
+}
+
+# 1 if a NASM data word and a blank follow src[w], any case, after blanks:
+# `resb`, `resd` … or `db`, `dd` …
+fn _detect_nasm_data(src, e, w) {
+    while ((w < e) && ((load8(src + w) == 32) || (load8(src + w) == 9))) { w = w + 1; }
+    var q = w;
+    while ((q < e) && (_detect_asm_byte(load8(src + q)) == 1)) { q = q + 1; }
+    if ((q >= e) || ((load8(src + q) != 32) && (load8(src + q) != 9))) { return 0; }
+    var n = q - w;
+    if ((n != 2) && (n != 4)) { return 0; }
+    if ((n == 4) && (_ascii_ieq(src + w, 3, "res") == 0)) { return 0; }
+    if ((n == 2) && (_ascii_ieq(src + w, 1, "d") == 0)) { return 0; }
+    var c = load8(src + q - 1) | 32;
+    if ((c == 98) || (c == 119) || (c == 100) || (c == 113)) { return 1; }    # b w d q
+    if ((c == 116) || (c == 111) || (c == 121) || (c == 122)) { return 1; }   # t o y z
     return 0;
 }
 
@@ -665,27 +854,14 @@ fn _detect_nasm_word(src, e, p) {
     var nb = load8(src + w);
     if ((nb != 32) && (nb != 9)) { return 0; }
     var n = w - q;
-    if (_detect_word_ci(src + q, n, "section") == 1) { return 1; }
-    if (_detect_word_ci(src + q, n, "segment") == 1) { return 1; }
-    if (_detect_word_ci(src + q, n, "global") == 1) { return 1; }
-    if (_detect_word_ci(src + q, n, "extern") == 1) { return 1; }
-    if (_detect_word_ci(src + q, n, "bits") == 1) { return 1; }
-    if (_detect_word_ci(src + q, n, "default") == 1) { return 1; }
-    if (_detect_word_ci(src + q, n, "align") == 1) { return 1; }
+    if (_ascii_ieq(src + q, n, "section") == 1) { return 1; }
+    if (_ascii_ieq(src + q, n, "segment") == 1) { return 1; }
+    if (_ascii_ieq(src + q, n, "global") == 1) { return 1; }
+    if (_ascii_ieq(src + q, n, "extern") == 1) { return 1; }
+    if (_ascii_ieq(src + q, n, "bits") == 1) { return 1; }
+    if (_ascii_ieq(src + q, n, "default") == 1) { return 1; }
+    if (_ascii_ieq(src + q, n, "align") == 1) { return 1; }
     return 0;
-}
-
-# 1 if the n bytes at p spell `w`, ASCII case ignored.
-fn _detect_word_ci(p, n, w) {
-    if (strlen(w) != n) { return 0; }
-    var i = 0;
-    while (i < n) {
-        var c = load8(p + i);
-        if ((c >= 65) && (c <= 90)) { c = c + 32; }
-        if (c != load8(w + i)) { return 0; }
-        i = i + 1;
-    }
-    return 1;
 }
 
 # Public byte-API content sniff. Tries shebang → signature peek; the
@@ -715,6 +891,7 @@ fn detect_language_from_content(src, src_len) {
 # 0. This is the function the CLI calls.
 fn detect_language_combined(path, src, src_len) {
     var path_lang = detect_language(path);
+    if (src == 0) { src_len = 0; }
 
     # Asm flavour split — `.s` / `.S` extensions land on
     # `asm_x86_64` from path dispatch; let content vote. An `.asm` lands
@@ -746,6 +923,7 @@ fn detect_language_combined(path, src, src_len) {
 # `pn` bytes at `p` end with, or 0.
 fn _detect_reg_ext(p, pn) {
     var reg = registry_init();
+    if (reg == 0) { return 0; }
     var best = 0;
     var best_len = 0;
     var i = 0;
@@ -756,8 +934,9 @@ fn _detect_reg_ext(p, pn) {
         while (e < vec_len(v)) {
             var w = vec_get(v, e);
             var wl = strlen(w);
+            # The last byte rules most of them out without a call.
             if ((wl > best_len) && (wl <= pn)) {
-                if (memeq(p + pn - wl, w, wl) == 1) {
+                if ((load8(w + wl - 1) == load8(p + pn - 1)) && (memeq(p + pn - wl, w, wl) == 1)) {
                     best = g;
                     best_len = wl;
                 }
@@ -773,6 +952,7 @@ fn _detect_reg_ext(p, pn) {
 # by ADR 0025's rules (the compiled table's own `_detect_fname`), or 0.
 fn _detect_reg_fname(p, pn) {
     var reg = registry_init();
+    if (reg == 0) { return 0; }
     var i = 0;
     while (i < vec_len(reg)) {
         var g = vec_get(reg, i);
@@ -795,6 +975,7 @@ fn _detect_reg_shebang(s, sl) {
     if (ws < 0) { return 0; }
     var wl = _detect_iw_len;
     var reg = registry_init();
+    if (reg == 0) { return 0; }
     var best = 0;
     var best_len = 0;
     var i = 0;

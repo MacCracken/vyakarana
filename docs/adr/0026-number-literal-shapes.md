@@ -1,6 +1,6 @@
 # 0026 — Number literal shapes: floats, digit separators, datetimes
 
-- **Status:** Accepted
+- **Status:** Accepted (amended 2.10.2: protobuf, cyml, openqasm, c)
 - **Date:** 2026-10-20
 - **Deciders:** 2.7.0 number-literal work (proposed) / user (accepted
   via the pinned 2.7.0 roadmap entry)
@@ -150,4 +150,8 @@ now commits after up to four bytes for `.e+5`, or the longest suffix plus
 two (its separator and the byte that ends it). Not done: hex floats, CSS
 units, C++ user-defined literals, PowerShell multipliers (`10kb`), and a
 trailing dot before another `.` — `1..__add__` reads `1` `.` `.`, as it
-must for a range.
+must for a range. *(Amended 2.10.2: protobuf joins the lead and trail
+lists — protoc takes `[default = 1.]` — cyml and openqasm the `_`
+separators of the first list, c the `'` of C23. Hex floats, `0x1.8p3`,
+still split at the `p`, in c, cpp, java, swift, zig and go: over 600 Go
+files they are the only difference from go/scanner.)*

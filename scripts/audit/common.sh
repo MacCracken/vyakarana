@@ -60,14 +60,15 @@ audit_run() {
     fi
 }
 
-# Build build/vyk-audit from scripts/audit/harness.cyr. Always rebuilt:
-# a harness left over from another tree reports that tree's bugs (the
-# 2.8.0 work lost an afternoon to one).
+# Build build/vyk-audit from scripts/audit/harness.cyr. Always rebuilt,
+# the grammars embedded afresh: a harness left over from another tree
+# reports that tree's bugs (the 2.8.0 work lost an afternoon to one), and
+# one with the old blobs passes a grammar that no longer loads — through
+# 2.10.1 a sweep right after a `grammars/*.cyml` edit tested the grammar
+# before the edit.
 audit_build_harness() {
     mkdir -p build
-    if [ ! -f src/grammar_blobs.cyr ]; then
-        sh scripts/embed-grammars.sh > /dev/null || return 1
-    fi
+    sh scripts/embed-grammars.sh > /dev/null || return 1
     if ! cyrius build scripts/audit/harness.cyr build/vyk-audit > build/vyk-audit.log 2>&1; then
         cat build/vyk-audit.log >&2
         echo "audit: building the harness failed" >&2
