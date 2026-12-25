@@ -74,7 +74,7 @@ ten.
 # From source — the supported path today
 git clone https://github.com/MacCracken/vyakarana
 cd vyakarana
-cyriusly use 6.7.18                 # match the pin in cyrius.cyml first
+cyriusly use 6.7.24                 # match the pin in cyrius.cyml first
 cyrius deps                         # vendors lib/ from the pinned toolchain
 sh scripts/embed-grammars.sh        # inlines grammars/*.cyml; gitignored
 cyrius build src/main.cyr build/vyk
@@ -135,6 +135,10 @@ tokenize_stream_free(s);
 # tokenbuf_kind / tokenbuf_start / tokenbuf_len.
 ```
 
+For many files in one process, keep one stream and call
+`tokenize_stream_reset(s, lang)` between them: Cyrius's default allocator
+frees nothing, so a new stream per file leaves its buffers behind.
+
 A pull-style cursor (`tokenize_stream_next` / `_kind` / `_start` /
 `_len` + `_discard_consumed`) layers on top for iterator-shaped
 consumers. The 1.x synchronous `tokenize_source(src, lang)` entry
@@ -143,6 +147,17 @@ was removed in 2.0.0 (ADR 0017).
 ---
 
 ## Status
+
+**2.10.1** (2026-12-24) — three requests from owl, and the toolchain at
+`cyrius 6.7.24`. `tokenize_stream_reset` starts a new file on the same
+stream, so tokenizing 60 files of 94 KB takes 3.3 MB of heap instead of
+104 MB; `tokenbuf_reset` and the order in which grammars register are
+public contracts
+([ADR 0034](docs/adr/0034-reusing-streams-and-registry-order.md)).
+`.tcyr` / `.bcyr` / `.fcyr`, shell startup files such as `.bashrc`, and
+`deno`, `rust-script`, `swift`, `elixir` and `ocaml` scripts are
+detected. The released `vyk` is 244 KB, down from 318 KB, from the new
+compiler. 1565/1565 tests.
 
 **2.10.0** (2026-10-27) — the 2.9.x arc's documentation brought up to
 date: four reviewers checked every guide, example, ADR, man page, script

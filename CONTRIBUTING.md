@@ -5,9 +5,9 @@ Thanks for wanting to help vyakarana see more grammar.
 ## Prerequisites
 
 - Cyrius toolchain at the version pinned in `cyrius.cyml`'s
-  `[package].cyrius` field (currently `6.7.18`; check the file —
+  `[package].cyrius` field (currently `6.7.24`; check the file —
   the pin moves faster than this sentence). Run
-  `cyriusly use 6.7.18` if the active toolchain doesn't match.
+  `cyriusly use 6.7.24` if the active toolchain doesn't match.
   The pin is authoritative: match your toolchain to it, never
   edit it to match your toolchain. `cyrius` must be on `$PATH` —
   <https://github.com/MacCracken/cyrius>
@@ -127,7 +127,7 @@ change touches a module named in `cyrius.cyml`'s `[lib]` block, run
 `sh scripts/embed-grammars.sh && cyrius distlib` and commit the
 regenerated bundle.
 
-At 2.10.0 green means 1495/1495 test assertions and 6/6 fuzz
+At 2.10.1 green means 1565/1565 test assertions and 6/6 fuzz
 harnesses. Run the gates yourself rather than trusting a doc that
 says "green" — 2.2.3 shipped with a test suite that did not
 compile, and nobody noticed because nobody re-ran it.

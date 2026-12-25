@@ -4,6 +4,85 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.10.1] — 2026-12-24
+
+**Three requests from owl, and the toolchain at cyrius 6.7.24.** A stream
+can be reset for the next input instead of leaving its buffers behind,
+two things owl used privately are public, and the 13 inputs owl still
+routed itself are routed here. All three issues filed on 2026-10-31 are
+resolved; the roadmap had nothing scheduled. The API only grows
+([ADR 0034](docs/adr/0034-reusing-streams-and-registry-order.md)); no
+token kind or `Token` layout changes.
+
+Tokens change in one place: a first `#!` line in rust, swift, elixir and
+ocaml. `scripts/audit/ab-sweep.sh` over 5,550 real files, 2.10.0 →
+2.10.1: 677 differ, every one a file that had no route before, and
+none has an error token.
+
+Gates: 1565/1565 tests; fuzz 6/6, also under `--poison=ab` and
+`--bounds`; smoke OK; lint+fmt exit 0; `cyrius distlib --check` clean.
+owl, cyim and vidya build and pass their tests against the bundle. `vyk`
+416,256 → 331,848 bytes, the shipped DCE build 317,952 → 244,208, nearly
+all of it the new compiler; `dist/vyakarana.cyr` 473,365 → 479,050.
+
+### Added
+
+- **`tokenize_stream_reset(s, lang)`** starts a new input on a stream,
+  from any state and into any grammar, keeping its grown buffers. The
+  default allocator is a bump heap, so `tokenize_stream_free` gives
+  nothing back and each new stream cost about 18 times its input: 60
+  streams of a 94 KB Rust file took 104,073,888 bytes. One stream reset
+  between them takes 3,279,704, all of it for the first. A consumer gains
+  this only by calling it.
+- **`tokenbuf_reset(tb)`** empties a tokenbuf and keeps its capacity. It
+  is the private `_tokenbuf_reset`, which stays as an alias because owl
+  1.5.3 – 1.6.1 call it.
+- **`grammar_is_bundled(path)`**: whether `grammar_load(path)` reads the
+  embedded copy or the file.
+- **The registry's order is a contract.** `registry_init` is idempotent, a
+  `registry_add` before `bootstrap_grammars` is kept, bootstrapping
+  appends after it once, and a name finds the first grammar registered
+  with it. So a consumer's overlay registers first and wins by name.
+- **Routes.** `.tcyr`, `.bcyr` and `.fcyr` go to cyrius: `cyrius test`,
+  `bench` and `fuzz` run them, and owl showed them as markdown without its
+  own table. The interpreters `deno` (javascript), `rust-script`,
+  `swift`, `elixir`, `ocaml` and `ocamlrun`. The shell startup files
+  `.bashrc`, `.bash_profile`, `.zshrc`, `.profile` and `.zprofile`, with
+  variants such as `.bashrc.local`, but not vim's `.bashrc.swp` or
+  zcompile's `.zshrc.zwc`.
+
+### Changed
+
+- **Toolchain pin 6.7.18 → 6.7.24**, `lib/` re-vendored (28 → 30 files)
+  and `cyrius.lock` regenerated. The pin move alone changes no output: 0
+  of 3,615 real files differ between the two builds, and all gates passed
+  on it before anything else changed.
+- **A first `#!` line in rust, swift, elixir and ocaml** is one
+  `preprocessor` token, as in every grammar that a shebang routes to
+  (ADR 0025). It was a run of operators and identifiers, or in elixir a
+  comment.
+- **`#![` is a shebang in no grammar.** `#![no_std]` on a Rust file's
+  first line stays an attribute, with blanks before the `[` or without.
+
+### Fixed
+
+- **`registry_add(0)` crashed the next lookup.** `registry_add(grammar_load(path))`
+  is the pattern the consumer guide gives, and `grammar_load` returns 0
+  for a file it cannot read or parse, so one bad user grammar took the
+  host down. It now adds nothing.
+- **state.md** listed owl, cyim and vidya at tags 2.4.2, 2.4.0 and 2.9.1.
+  All three pin 2.10.0.
+
+### Tests
+
+- `fuzz/chunk_invariance.fcyr` also runs every shape at every split
+  offset on one stream, reset each time out of the half-finished state
+  the last one left. Seven new shapes, 99 in all.
+- The reset, the registry order and each new route have their own groups
+  in `tests/vyakarana.tcyr`. Nine deliberate breakages — six kinds of
+  state a reset could forget, a reset that allocates, a bootstrap that
+  clears the registry, `#![` read as a shebang — each fail them.
+
 ## [2.10.0] — 2026-10-27
 
 **The 2.9.x arc's documentation, brought up to date.** Four independent

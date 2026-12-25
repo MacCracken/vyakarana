@@ -78,6 +78,31 @@ fn _ci_split(lang, src, n, p) {
     return tb;
 }
 
+# As `_ci_split`, on ONE stream reset for every shape and offset instead
+# of a new one each time (2.10.1, ADR 0034). Each call leaves it dirty:
+# `src`'s first `p` bytes fed and drained into its staging, unfinished —
+# an open string, a held heredoc or fence, a region being streamed, a
+# watch — so the next reset, often into another language, starts from
+# there. Anything a reset forgot shows as a token that differs.
+var _ci_rs = 0;
+var _ci_rtb = 0;
+fn _ci_reset_split(lang, src, n, p) {
+    if (_ci_rs == 0) {
+        _ci_rs = tokenize_stream_new(lang);
+        _ci_rtb = tokenbuf_new();
+    }
+    if (tokenize_stream_reset(_ci_rs, lang) == 0) { return 0; }
+    tokenbuf_reset(_ci_rtb);
+    tokenize_stream_feed(_ci_rs, src, p);
+    tokenize_stream_drain(_ci_rs, _ci_rtb);
+    tokenize_stream_feed(_ci_rs, src + p, n - p);
+    tokenize_stream_finish(_ci_rs, _ci_rtb);
+    tokenize_stream_reset(_ci_rs, lang);
+    tokenize_stream_feed(_ci_rs, src, p);
+    tokenize_stream_next(_ci_rs);
+    return _ci_rtb;
+}
+
 # Compare two tokenbufs for exact (kind, start, len) equality.
 # Returns 1 on match, 0 on mismatch (and reports).
 fn _ci_same(a, b, lang, chunk) {
@@ -205,6 +230,14 @@ fn _ci_every(lang, src) {
         if (tb != 0) {
             if (_ci_same(whole, tb, lang, p) == 0) {
                 eprint("  (every-offset case, split above)\n", 35);
+                rc = 1;
+            }
+        }
+        var rtb = _ci_reset_split(lang, src, n, p);
+        if (rtb == 0) { rc = 1; }
+        if (rtb != 0) {
+            if (_ci_same(whole, rtb, lang, p) == 0) {
+                eprint("  (the reset stream, split above)\n", 34);
                 rc = 1;
             }
         }
@@ -436,6 +469,16 @@ fn _ci_main() {
     if (_ci_every("javascript", "url = url.replace(/^\\/*|\\/*$/g, \"\");\nlet x = 1; // c\nvar r = /a\\//.test(s);\n") != 0) { rc = 1; }
     if (_ci_every("csharp", "var p = @\"Path: \"\"C:\\dir\\\"\"\";\nvar q = 1;\nvar r = @\"a \"\"b\"\" c\" + $@\"x {y} \"\"z\"\"\";\nvar s = @\"\"\"\";\nvar t = @\"0123456789abcdefghij\"\"0123456789abcdefghij\"\"\";\n") != 0) { rc = 1; }
     if (_ci_every("lean", "example : p := h.2.2\ndef f := (p.1.2, x.10.3, 1.5)\n") != 0) { rc = 1; }
+    # 2.10.1: a first `#!` line in the four grammars that read one now, and
+    # Rust's `#![…]`, which is none — decided by a byte the feed may not
+    # have brought yet.
+    if (_ci_every("rust", "#![no_std]\n#![allow(x)]\nfn f() {}\n") != 0) { rc = 1; }
+    if (_ci_every("rust", "#! \t[a]\nfn f() {}\n") != 0) { rc = 1; }
+    if (_ci_every("rust", "#!/usr/bin/env rust-script\n#![allow(x)]\nfn f() {}\n") != 0) { rc = 1; }
+    if (_ci_every("swift", "#!/usr/bin/env swift\nlet a = #\"x\"#\n") != 0) { rc = 1; }
+    if (_ci_every("elixir", "#!/usr/bin/env elixir\n# c\nIO.puts 1\n") != 0) { rc = 1; }
+    if (_ci_every("ocaml", "#!/usr/bin/env ocaml\nlet x = 'a' (* c *)\n") != 0) { rc = 1; }
+    if (_ci_every("markdown", "t\n```rust\n#![no_std]\n```\n```rust\n#!/bin/x\n```\n") != 0) { rc = 1; }
 
     return rc;
 }

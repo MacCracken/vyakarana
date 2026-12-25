@@ -208,6 +208,29 @@ fn _t_chunked_same(lang, src) {
     return 1;
 }
 
+# Leave `s` part way through `dirty` in `lang` — fed and drained twice,
+# not finished — then reset it: 1 if its first drain of a new input
+# commits as many tokens, more than none, as a new stream's (2.10.1).
+fn _t_reset_progress(s, lang, dirty) {
+    var next = "a = 1\nb = 2\nc = 3\nd = 4\ne = 5\nf = 6\ng = 7\nh = 8\n";
+    var tb = tokenbuf_new();
+    tokenize_stream_reset(s, lang);
+    tokenize_stream_feed(s, dirty, strlen(dirty));
+    tokenize_stream_drain(s, tb);
+    tokenize_stream_drain(s, tb);
+    tokenize_stream_reset(s, "python");
+    tokenbuf_reset(tb);
+    tokenize_stream_feed(s, next, strlen(next));
+    tokenize_stream_drain(s, tb);
+    var fresh = tokenize_stream_new("python");
+    var ftb = tokenbuf_new();
+    tokenize_stream_feed(fresh, next, strlen(next));
+    tokenize_stream_drain(fresh, ftb);
+    tokenize_stream_free(fresh);
+    if (tokenbuf_count(ftb) == 0) { return 0; }
+    return _t_same_tokens(tb, ftb);
+}
+
 # Path-detect, mapping 0 to "(none)" — same reason as `_t_detect`
 # (2.6.2).
 fn _t_path(path) {
@@ -4071,8 +4094,8 @@ fn main() {
     }
     assert_eq(dd6_bad, 0, "every declared extension / filename / shebang routes to its grammar");
     assert(dd6_ext_n >= 78, "checked every extension (78 declared in 2.6.2)");
-    assert_eq(dd6_fn_n, 5, "checked all 5 filenames (Dockerfile, Containerfile, 3 makefiles)");
-    assert(dd6_sb_n >= 12, "checked every shebang interpreter (12 declared in 2.6.2)");
+    assert_eq(dd6_fn_n, 10, "checked all 10 filenames (Dockerfile, Containerfile, 3 makefiles, 5 shell startup files)");
+    assert(dd6_sb_n >= 18, "checked every shebang interpreter (12 declared in 2.6.2, 18 in 2.10.1)");
 
     # The 2.6.2 routing changes, by name.
     assert_streq(_t_path("a.hh"),           "cpp",        "2.6.2: .hh -> cpp");
@@ -5258,7 +5281,7 @@ fn main() {
     var au_rb = registry_find_by_name("ruby");
     var au_rtb = tokenbuf_new();
     tokenize_with_grammar(au_rb, "<<~E\nE\n", 7, au_rtb);
-    _tokenbuf_reset(au_rtb);
+    tokenbuf_reset(au_rtb);
     _ds_hd_hold_from = (0 - 1);
     _ds_hd_hold_fast = 0;
     tokenize_with_grammar(au_rb, "a\n\n\n\nb <<~Z", 11, au_rtb);
@@ -5334,6 +5357,189 @@ fn main() {
     tokenize_doc_free(au_fd);
     assert_eq(tokenize_doc_set(au_fd, "x", 1), VYK_ERR_OVERFLOW, "a freed document: set refuses");
     assert_eq(tokenize_doc_edit(au_fd, "xy", 2, 1, 0, 1), VYK_ERR_OVERFLOW, "  ... and edit");
+
+    test_group("2.10.1 tokenize_stream_reset, tokenbuf_reset (ADR 0034)");
+    # One stream over many inputs takes heap once. The figure is exact: the
+    # bump heap hands out nothing after the first pass.
+    var rs_src = _t_rep("", "fn f(x: u32) -> u32 { let y = x + 1; y * 2 } // c\n", 1800, "");
+    var rs_n = strlen(rs_src);
+    var rs_s = tokenize_stream_new("rust");
+    var rs_tb = tokenbuf_new();
+    tokenize_stream_feed(rs_s, rs_src, rs_n);
+    tokenize_stream_finish(rs_s, rs_tb);
+    var rs_count = tokenbuf_count(rs_tb);
+    assert(rs_count > 40000, "a 90 KB input tokenized");
+    var rs_heap = alloc_used();
+    var rs_ok = 1;
+    var rs_k = 0;
+    while (rs_k < 20) {
+        if (tokenize_stream_reset(rs_s, "rust") != 1) { rs_ok = 0; }
+        tokenbuf_reset(rs_tb);
+        if (tokenbuf_count(rs_tb) != 0) { rs_ok = 0; }
+        if (tokenize_stream_feed(rs_s, rs_src, rs_n) != VYK_OK) { rs_ok = 0; }
+        tokenize_stream_finish(rs_s, rs_tb);
+        if (tokenbuf_count(rs_tb) != rs_count) { rs_ok = 0; }
+        rs_k = rs_k + 1;
+    }
+    assert_eq(rs_ok, 1, "reset after finish: 20 more inputs, the same tokens each");
+    assert_eq(alloc_used() - rs_heap, 0, "  ... and no heap (a new stream took 1.7 MB each)");
+    assert_eq(_t_same_tokens(rs_tb, _t_tokenize(rs_src, "rust")), 1, "  ... equal to a new stream's");
+    # Another language, from the middle of a heredoc hold and of a region.
+    var rs_py = "x = 'a'  # c\n";
+    tokenize_stream_reset(rs_s, "shell");
+    tokenize_stream_feed(rs_s, "cat <<EOF\nit's", 14);
+    tokenize_stream_drain(rs_s, rs_tb);
+    assert_eq(tokenize_stream_reset(rs_s, "python"), 1, "reset out of a held heredoc, into another language");
+    tokenbuf_reset(rs_tb);
+    tokenize_stream_feed(rs_s, rs_py, strlen(rs_py));
+    tokenize_stream_finish(rs_s, rs_tb);
+    assert_eq(_t_same_tokens(rs_tb, _t_tokenize(rs_py, "python")), 1, "  ... tokens as from a new stream, starting at 0");
+    tokenize_stream_reset(rs_s, "html");
+    tokenize_stream_feed(rs_s, "<style>a { color: red; } b", 26);
+    tokenize_stream_drain(rs_s, rs_tb);
+    tokenize_stream_reset(rs_s, "python");
+    tokenbuf_reset(rs_tb);
+    tokenize_stream_feed(rs_s, rs_py, strlen(rs_py));
+    tokenize_stream_finish(rs_s, rs_tb);
+    assert_eq(_t_same_tokens(rs_tb, _t_tokenize(rs_py, "python")), 1, "reset out of a streamed region");
+    # A watch left on makes no token wrong, only late: it skips drains. So
+    # the first drain after a reset must commit as much as a new stream's.
+    var rs_hash = _t_rep("# ", "x", 400, "");
+    assert_eq(_t_reset_progress(rs_s, "python", rs_hash), 1, "reset out of a run watch (a long open comment): drains commit at once");
+    assert_eq(_t_reset_progress(rs_s, "shell", "cat <<EOF\nit's a body\nstill\n"), 1, "  ... out of a heredoc watch");
+    assert_eq(_t_reset_progress(rs_s, "markdown", "a\n\n```python\nx = 1\ny = 2\n"), 1, "  ... out of a held fence");
+    assert_eq(_t_reset_progress(rs_s, "python", "x = \"\"\"open string\nand on\n"), 1, "  ... out of a pending pair");
+    # The two bytes before the buffer (Swift's tuple index looks at both):
+    # the last input committed up to a `.`, and this one begins with one.
+    # `..0` would let the `0` take its fraction; a first `.0` does not.
+    var rs_sw = ".0.5 + 1 + 2 + 3 + 4 + 5 + 6 + 7\n";
+    var rs_swr = _t_tokenize(rs_sw, "swift");
+    var rs_p = 1;
+    rs_ok = 1;
+    while (rs_p < strlen(rs_sw)) {
+        tokenize_stream_reset(rs_s, "swift");
+        tokenize_stream_feed(rs_s, "abcdefgh = t.012345678901234567890123456789", 43);
+        tokenize_stream_drain(rs_s, rs_tb);
+        if (load64(rs_s + 96) != 46) { rs_ok = 2; }
+        tokenize_stream_reset(rs_s, "swift");
+        tokenbuf_reset(rs_tb);
+        tokenize_stream_feed(rs_s, rs_sw, rs_p);
+        tokenize_stream_drain(rs_s, rs_tb);
+        tokenize_stream_feed(rs_s, rs_sw + rs_p, strlen(rs_sw) - rs_p);
+        tokenize_stream_finish(rs_s, rs_tb);
+        if (_t_same_tokens(rs_tb, rs_swr) == 0) { rs_ok = 0; }
+        rs_p = rs_p + 1;
+    }
+    assert_eq(rs_ok, 1, "reset forgets the bytes before the buffer (swift `.0.5` after `t.`)");
+    # The pull adapter: a half-read staging is dropped.
+    tokenize_stream_reset(rs_s, "python");
+    tokenize_stream_feed(rs_s, "a b c d\n", 8);
+    tokenize_stream_next(rs_s);
+    tokenize_stream_next(rs_s);
+    tokenize_stream_discard_consumed(rs_s);
+    tokenize_stream_reset(rs_s, "python");
+    assert_eq(tokenize_stream_next(rs_s), 0, "reset drops the staging: nothing to iterate");
+    tokenize_stream_feed(rs_s, "zz = 1\n", 7);
+    tokenize_stream_finish(rs_s, 0);
+    assert_eq(tokenize_stream_next(rs_s), 1, "  ... then the new input's first token");
+    assert_eq(tokenize_stream_start(rs_s), 0, "  ... at 0");
+    assert_eq(tokenize_stream_len(rs_s), 2, "  ... `zz`");
+    # Refusals leave the stream as it was.
+    tokenize_stream_reset(rs_s, "python");
+    tokenize_stream_feed(rs_s, "ab", 2);
+    assert_eq(tokenize_stream_reset(rs_s, "no-such-language"), 0, "reset to an unknown language: 0");
+    assert_eq(tokenize_stream_reset(rs_s, 0), 0, "  ... and to 0");
+    tokenbuf_reset(rs_tb);
+    tokenize_stream_feed(rs_s, "cd", 2);
+    tokenize_stream_finish(rs_s, rs_tb);
+    assert_eq(tokenbuf_len(rs_tb, 0), 4, "  ... the stream goes on where it was: `abcd`");
+    assert_eq(tokenize_stream_reset(0, "python"), 0, "reset of a 0 stream: 0");
+    tokenize_stream_free(rs_s);
+    assert_eq(tokenize_stream_reset(rs_s, "python"), 0, "reset of a freed stream: 0, it has no buffers");
+    assert_eq(tokenbuf_reset(0), 0, "tokenbuf_reset(0): a no-op");
+
+    test_group("2.10.1 registry order (ADR 0034)");
+    # The four properties a consumer's overlay relies on, on a registry as
+    # a new process has it: this one's is set aside and put back.
+    var ro_reg = _registry;
+    var ro_boot = _grammars_bootstrapped;
+    _registry = 0;
+    _grammars_bootstrapped = 0;
+    var ro_v = registry_init();
+    assert_eq(registry_init(), ro_v, "registry_init is idempotent");
+    var ro_t1 = "[grammar]\nname = \"rust\"\nextensions = [\".rs\"]\n[defaults]\nident_start = \"a-z\"\nident_cont = \"a-z\"\n[[rules]]\nkind = \"keyword\"\nmatch = \"words\"\nwords = [\"overlay\"]\n";
+    var ro_t2 = "[grammar]\nname = \"zz_own\"\nextensions = [\".zzo\"]\n";
+    var ro_g1 = _gp_parse(ro_t1, strlen(ro_t1));
+    var ro_g2 = _gp_parse(ro_t2, strlen(ro_t2));
+    assert((ro_g1 != 0) && (ro_g2 != 0), "two overlay grammars load");
+    registry_add(ro_g1);
+    registry_add(ro_g2);
+    assert_eq(registry_init(), ro_v, "  ... and registry_init keeps what was added");
+    registry_add(grammar_load("no/such/file.cyml"));
+    assert_eq(vec_len(ro_v), 2, "  ... both of them, and not a grammar that did not load");
+    bootstrap_grammars();
+    assert_eq(vec_len(registry_init()), 2 + _grammar_blob_count(), "bootstrap appends the bundled set to the overlay");
+    assert_eq(vec_get(registry_init(), 0), ro_g1, "  ... after it, in the order added");
+    assert_eq(vec_get(registry_init(), 1), ro_g2, "  ... both");
+    bootstrap_grammars();
+    assert_eq(vec_len(registry_init()), 2 + _grammar_blob_count(), "  ... once");
+    assert_eq(registry_find_by_name("rust"), ro_g1, "a name finds the first registered: the overlay's rust");
+    var ro_tb = _t_tokenize("overlay fn", "rust");
+    assert_eq(tokenbuf_kind(ro_tb, 0), TK_KEYWORD, "  ... which a stream then uses");
+    assert_eq(tokenbuf_kind(ro_tb, 2), TK_IDENT, "  ... and not the bundled one");
+    assert_eq(has_grammar("python"), 1, "the bundled names still resolve");
+    assert_streq(detect_language_registered("a.zzo", 0, 0), "zz_own", "a new-name overlay routes");
+    var ro_ls = vec_new();
+    list_languages_into(ro_ls);
+    assert_eq(vec_len(ro_ls), 2 + _grammar_blob_count(), "list_languages_into: one entry a grammar, a shadowed name twice");
+    _registry = ro_reg;
+    _grammars_bootstrapped = ro_boot;
+    assert(registry_find_by_name("rust") != ro_g1, "(this suite's registry is back)");
+    var ro_i = 0;
+    var ro_bad = 0;
+    while (ro_i < _grammar_blob_count()) {
+        if (grammar_is_bundled(_grammar_blob_path(ro_i)) != 1) { ro_bad = ro_bad + 1; }
+        ro_i = ro_i + 1;
+    }
+    assert_eq(ro_bad, 0, "grammar_is_bundled: every embedded path");
+    assert_eq(grammar_is_bundled("/etc/owl/grammars/rust.cyml"), 0, "  ... an absolute path is not one");
+    assert_eq(grammar_is_bundled("./grammars/rust.cyml"), 0, "  ... nor `./grammars/…`: grammar_load reads the file");
+    assert_eq(grammar_is_bundled("grammars/nope.cyml"), 0, "  ... nor a grammar vyakarana does not have");
+    assert_eq(grammar_is_bundled(0), 0, "  ... nor 0");
+
+    test_group("2.10.1 the routes owl kept a table for");
+    assert_streq(_t_path("tests/x.tcyr"), "cyrius", ".tcyr -> cyrius");
+    assert_streq(_t_path("tests/x.bcyr"), "cyrius", ".bcyr -> cyrius");
+    assert_streq(_t_path("fuzz/x.fcyr"),  "cyrius", ".fcyr -> cyrius");
+    assert_streq(_t_detect("#!/usr/bin/env -S deno run --allow-net\n"), "javascript", "deno, with env -S and arguments");
+    assert_streq(_t_detect("#!/usr/bin/env rust-script\n"), "rust",   "rust-script");
+    assert_streq(_t_detect("#!/usr/bin/swift\n"),           "swift",  "swift");
+    assert_streq(_t_detect("#!/usr/bin/env elixir\n"),      "elixir", "elixir");
+    assert_streq(_t_detect("#!/usr/bin/env ocaml\n"),       "ocaml",  "ocaml");
+    assert_streq(_t_detect("#!/usr/bin/ocamlrun\n"),        "ocaml",  "ocamlrun");
+    assert_eq(detect_language_from_content("#!/usr/bin/rustc\n", 17), 0, "rustc is no script runner");
+    assert_streq(_t_path("/home/u/.bashrc"),       "shell", ".bashrc -> shell");
+    assert_streq(_t_path(".bash_profile"),         "shell", ".bash_profile");
+    assert_streq(_t_path("skel/.zshrc"),           "shell", ".zshrc");
+    assert_streq(_t_path("/root/.profile"),        "shell", ".profile");
+    assert_streq(_t_path("/etc/skel/.zprofile"),   "shell", ".zprofile");
+    assert_streq(_t_path(".bashrc.local"),         "shell", ".bashrc.local");
+    assert_eq(detect_language(".bashrc.swp"),  0, "vim's swap file of one is not a script");
+    assert_eq(detect_language(".zshrc.zwc"),   0, "  ... nor zcompile's bytecode");
+    assert_eq(detect_language("app.profile"),  0, "  ... nor `<x>.profile`");
+    assert_eq(detect_language("bashrc"),       0, "  ... nor `bashrc` without its dot");
+    # What routes by its `#!` line reads that line as one token (ADR 0025).
+    var rt_sb = _t_tokenize("#!/usr/bin/env rust-script\n#![allow(x)]\n", "rust");
+    assert_eq(tokenbuf_kind(rt_sb, 0), TK_PREPROCESSOR, "rust: a first `#!` line is a preprocessor token");
+    assert_eq(tokenbuf_len(rt_sb, 0), 26, "  ... the whole line");
+    var rt_at = _t_tokenize("#![no_std]\nfn f() {}\n", "rust");
+    assert_eq(tokenbuf_kind(rt_at, 0), TK_OPERATOR, "rust: `#![no_std]` is an attribute, not a shebang");
+    assert_eq(tokenbuf_len(rt_at, 0), 1, "  ... `#` alone, as in 2.10.0");
+    rt_at = _t_tokenize("#! \t[no_std]\n", "rust");
+    assert_eq(tokenbuf_kind(rt_at, 0), TK_OPERATOR, "  ... with blanks before the `[` too");
+    assert_eq(tokenbuf_kind(_t_tokenize("#!/usr/bin/swift\nlet a = 1\n", "swift"), 0), TK_PREPROCESSOR, "swift: one token");
+    assert_eq(tokenbuf_kind(_t_tokenize("#!/usr/bin/env ocaml\nlet a = 1\n", "ocaml"), 0), TK_PREPROCESSOR, "ocaml: one token");
+    assert_eq(tokenbuf_kind(_t_tokenize("#!/usr/bin/env elixir\nx\n", "elixir"), 0), TK_PREPROCESSOR, "elixir: a shebang, not a # comment");
 
     return assert_summary();
 }

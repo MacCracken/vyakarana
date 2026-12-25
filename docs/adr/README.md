@@ -47,6 +47,7 @@ sub-blocks).
 | 0031 | [`detect_language_registered`: routing by the registry's declarations](0031-detect-language-registered.md) | Accepted | 2026-10-27 |
 | 0032 | [Unclosed compose bodies run to the end; open regions stream](0032-resumable-compose-regions.md) | Accepted (extends 0028; amends 0013, 0016; fences excluded since 2.9.12) | 2026-10-27 |
 | 0033 | [Incremental retokenization: documents that restart their stream](0033-incremental-retokenization.md) | Accepted (amended 2.9.12) | 2026-10-27 |
+| 0034 | [Reusing streams and tokenbufs; the registry's order is a contract](0034-reusing-streams-and-registry-order.md) | Accepted | 2026-12-24 |
 
 ## Conventions
 

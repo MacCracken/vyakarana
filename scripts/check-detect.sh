@@ -171,10 +171,10 @@ while IFS="$TAB" read -r tag a b c d e g; do
 done < "$TMP.rec"
 
 # Guard against the shapes silently matching nothing after a
-# reformat (2.6.2 counts: 76 suffix, 5 filename, 12 interpreter).
-[ "$n_ext" -ge 76 ] || err "found only $n_ext path suffix routes (expected >= 76) — did the line shape change?"
-[ "$n_fn" -ge 5 ]   || err "found only $n_fn filename routes (expected >= 5)"
-[ "$n_sb" -ge 12 ]  || err "found only $n_sb interpreter routes (expected >= 12)"
+# reformat (2.10.1 counts: 83 suffix, 10 filename, 17 interpreter).
+[ "$n_ext" -ge 83 ] || err "found only $n_ext path suffix routes (expected >= 83) — did the line shape change?"
+[ "$n_fn" -ge 10 ]  || err "found only $n_fn filename routes (expected >= 10)"
+[ "$n_sb" -ge 17 ]  || err "found only $n_sb interpreter routes (expected >= 17)"
 
 if [ "$bad" -ne 0 ]; then
     echo "check-detect: FAIL ($bad problem(s))" >&2

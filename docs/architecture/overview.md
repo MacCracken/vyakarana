@@ -95,7 +95,9 @@ path can never silently drift away from the M1 reference.
 - **`src/tokenize.cyr`** — public streaming primitive (2.0+).
   `tokenize_stream_new(lang)` allocates a stream; `_feed(s,
   chunk, n)` buffers bytes; `_drain(s, tb)` / `_finish(s, tb)`
-  emit tokens; `_free(s)` releases; the pull adapter (`_next` /
+  emit tokens; `_reset(s, lang)` starts a new input on the same
+  buffers (2.10.1, [ADR 0034](../adr/0034-reusing-streams-and-registry-order.md));
+  `_free(s)` ends the stream; the pull adapter (`_next` /
   `_kind` / `_start` / `_len`, `_discard_consumed`) iterates the
   same stream. Loads bundled grammars
   lazily on first `_new` / `has_grammar` call.
@@ -124,7 +126,8 @@ path can never silently drift away from the M1 reference.
   ([ADR 0012](../adr/0012-lsp-semantic-tokens-bridge.md)).
 - **`src/token.cyr`** — palette, `Token` layout, `tokenbuf` (see
   [ADR 0002](../adr/0002-token-storage-layout.md)). Accessors
-  `tokenbuf_count/kind/start/len` are the consumer contract.
+  `tokenbuf_count/kind/start/len` are the consumer contract;
+  `tokenbuf_reset` empties one for reuse (2.10.1).
 - **`src/main.cyr`** — `vyk` CLI. `tokenize_buf`, `emit_ndjson`,
   `emit_themed`, and the `--handcoded` flag used by the regression
   diff. CLI-only helpers, not in the bundle: `src/theme.cyr`
@@ -169,7 +172,7 @@ user's explicit ACK.
    no pointers. See [ADR 0002](../adr/0002-token-storage-layout.md).
 3. **Public entry shape (2.0+).** The streaming primitive —
    `tokenize_stream_new` / `_feed` / `_drain` / `_finish` /
-   `_free` — is the consumer contract, with the pull adapter,
+   `_reset` (2.10.1) / `_free` — is the consumer contract, with the pull adapter,
    registry, detection, (2.9.11) document, token and LSP-bridge calls
    listed in `src/tokenize.cyr`'s header. Names and arg order stable across the
    2.x line. The 1.x `tokenize_source`
@@ -192,10 +195,10 @@ tokens and exact coverage.
 
 | Grammar     | Corpus | Notes |
 |-------------|--------|-------|
-| shell       | vidya `shell.sh`; + vidya `module_systems/shell.sh` → `shell_modules.sh` (2.6.0) | M1 hand-coded, M2 data-driven. The second file carries five heredocs (ADR 0023). |
+| shell       | vidya `shell.sh`; + vidya `module_systems/shell.sh` → `shell_modules.sh` (2.6.0) | M1 hand-coded, M2 data-driven. The second file carries five heredocs (ADR 0023). Also `.bashrc`, `.bash_profile`, `.zshrc`, `.profile`, `.zprofile` (2.10.1). |
 | toml        | vidya `concept.toml` | `"""…"""` / `'''…'''` since 1.1.0 (ADR 0008). |
 | json        | stand-in `concept.json` | ADR 0006. |
-| cyrius      | vidya `cyrius.cyr` |  |
+| cyrius      | vidya `cyrius.cyr` | Also `.tcyr` / `.bcyr` / `.fcyr` (2.10.1). |
 | rust        | vidya `rust.rs` | `$`-macro metavars since 1.1.0 (ADR 0007); char literals one `string` since 1.2.1 (ADR 0010); lifetimes stay `'` + ident. |
 | yaml        | stand-in `concept.yaml` | ADR 0006. |
 | markdown    | stand-in `concept.md` | ADR 0006; em-dash swap; `unicode_ident` since 1.1.0 (ADR 0009). |

@@ -89,14 +89,20 @@ fn tokenbuf_new() {
     return tb;
 }
 
-# Empty a tokenbuf in place, keeping its capacity. Private: the
-# streaming drain reuses one scratch tokenbuf per stream instead of
-# allocating a fresh one per call (2.5.2 audit P1-4).
-fn _tokenbuf_reset(tb) {
+# Empty a tokenbuf in place, keeping its capacity: a consumer that
+# tokenizes one input after another reuses one buffer instead of leaving
+# each on the bump heap. The records are gone — read them first. A 0
+# tokenbuf is a no-op. Always returns 0. Public since 2.10.1 (ADR 0034);
+# the streaming drain has reused its scratch buffer this way since 2.5.2.
+fn tokenbuf_reset(tb) {
     if (tb == 0) { return 0; }
     store64(tb + 8, 0);
     return 0;
 }
+
+# The name `tokenbuf_reset` had through 2.10.0, when it was private. owl
+# 1.5.3 – 1.6.1 calls it; kept so they still build. Not for new code.
+fn _tokenbuf_reset(tb) { return tokenbuf_reset(tb); }
 
 fn tokenbuf_count(tb) {
     return load64(tb + 8);

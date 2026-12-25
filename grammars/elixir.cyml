@@ -38,9 +38,10 @@
 [grammar]
 name = "elixir"
 extensions = [".ex", ".exs"]
+shebangs = ["elixir"]          # 2.10.1
 
 [defaults]
-shebang = false
+shebang = true
 whitespace = true
 
 # `@` for module attributes.

@@ -4,7 +4,7 @@ How to integrate vyakarana into a downstream Cyrius project
 (owl, cyim, vidya, or anything else that needs to tokenize
 source code).
 
-> **Last updated:** 2026-10-27 (2.10.0)
+> **Last updated:** 2026-12-24 (2.10.1)
 >
 > Audience: implementers writing the *renderer*, *editor*,
 > *theme*, or *content pipeline* that sits on top of vyakarana.
@@ -25,7 +25,7 @@ project's `cyrius.cyml`:
 ```toml
 [deps.vyakarana]
 git     = "https://github.com/MacCracken/vyakarana.git"
-tag     = "2.10.0"
+tag     = "2.10.1"
 modules = ["dist/vyakarana.cyr"]
 ```
 
@@ -48,7 +48,7 @@ your own `cyrius = "X.Y.Z"` pin silently left `lib/alloc.cyr`
 and friends at their old vintage — vyakarana's own tree ran on
 a 6.0.x-vintage `lib/` from 2.2.2 until that cut caught it.
 By cyrius 6.6.20 a plain `cyrius deps` refreshes a stale `lib/`
-(CHANGELOG 2.4.3; re-checked at 6.7.18). On an older pin,
+(CHANGELOG 2.4.3; re-checked at 6.7.24). On an older pin,
 re-vendor with `rm -rf lib && cyrius deps`.
 
 > **1.11.0 and earlier are broken.** Through 1.11.0 the bundle
@@ -78,7 +78,9 @@ fn tokenize_stream_new(lang)            -> stream_handle  # 0 if grammar unknown
 fn tokenize_stream_feed(s, chunk, n)    -> i64            # VYK_OK / VYK_ERR_*
 fn tokenize_stream_drain(s, out_tb)     -> i64            # tokens appended this call
 fn tokenize_stream_finish(s, out_tb)    -> i64            # final drain
-fn tokenize_stream_free(s)
+fn tokenize_stream_reset(s, lang)       -> i64            # 2.10.1+; a new input on the same buffers:
+                                                          # 1, or 0 if grammar unknown or `s` freed
+fn tokenize_stream_free(s)                                # ends the stream; gives no memory back
 
 # Pull adapter (2.0.2+). Iterator over the same stream;
 # pass 0 as out_tb to drain/finish to route into the
@@ -111,7 +113,9 @@ fn bootstrap_grammars()                    # explicit load (see Lazy loading)
 
 # Your own grammars (see "Routing your own grammars" below).
 fn grammar_load(path)           -> grammar  # parse a .cyml; 0 if invalid
-fn registry_add(g)                          # register it (first wins a name)
+fn grammar_is_bundled(path)     -> i64      # 2.10.1+; 1 if grammar_load reads the embedded copy, not the file
+fn registry_init()              -> vec      # the registry; idempotent
+fn registry_add(g)                          # register it (first wins a name); 0 is ignored
 fn registry_find_by_name(name)  -> grammar  # 0 if not registered
 
 # Language detection (1.11.2+). All four return a language
@@ -150,11 +154,35 @@ need no routing table of your own ([ADR 0031](../adr/0031-detect-language-regist
 - else, when `src` is given, the `#!` line's interpreter (after `env`
   and its options), prefix-matched against declared shebangs.
 
-Ties go to the **first registered** grammar, as name lookup does — so
-register yours before calling `bootstrap_grammars()` (or set
-`_grammars_bootstrapped` and load the bundled ones after yours) if they
-should win a route a bundled grammar also declares. The function
-bootstraps the bundled grammars itself, as `has_grammar` does.
+Ties go to the **first registered** grammar, as name lookup does. The
+function bootstraps the bundled grammars itself, as `has_grammar` does.
+
+### Overriding a bundled grammar
+
+Register yours first, then bootstrap:
+
+```cyrius
+registry_add(grammar_load("/home/u/.config/app/grammars/rust.cyml"));
+bootstrap_grammars();      # appends the bundled 49; yours is found first
+```
+
+Four properties make that work, and are a contract since 2.10.1
+([ADR 0034](../adr/0034-reusing-streams-and-registry-order.md)):
+
+- `registry_init()` is idempotent;
+- a `registry_add()` before `bootstrap_grammars()` is kept;
+- `bootstrap_grammars()` appends the bundled grammars after whatever is
+  registered, once;
+- a name finds the **first** grammar registered with it.
+
+There is no need to touch `_grammars_bootstrapped` or to load the bundled
+grammars from disk. A file that does not load is skipped
+(`registry_add(0)` adds nothing; through 2.10.0 it crashed the next
+lookup). `list_languages_into` lists an overridden name twice.
+
+`grammar_load` reads the embedded copy for the exact string
+`grammars/<name>.cyml` of a bundled grammar, and the file for any other
+path. `grammar_is_bundled(path)` tells you which.
 
 The compiled three stay pure and know only the bundled grammars; they
 also carry what declarations cannot say — the `.s` / `.S`, `.asm` and
@@ -179,6 +207,7 @@ decides:
 ```cyrius
 fn tokenbuf_new()        -> tokenbuf  # 0 if the allocation failed
 fn tokenbuf_push(tb, kind, start, len)  # used by the scanner; yours to call too
+fn tokenbuf_reset(tb)                   # 2.10.1+; empty it, keep its capacity
 fn tokenbuf_count(tb) -> i64
 fn tokenbuf_kind(tb, i)  -> i64    # one of TK_* (see src/token.cyr)
 fn tokenbuf_start(tb, i) -> i64    # byte offset into your `src`
@@ -268,6 +297,31 @@ For interleaved feed + iterate (the actual streaming use case),
 call `_next` in a loop between feeds — drain refills the
 staging incrementally, `_next` returns 0 when no more tokens
 are available right now, and you continue feeding.
+
+### Many inputs in one process
+
+Cyrius's default allocator frees nothing on its own, so neither does
+`tokenize_stream_free`: a new stream for each file leaves about 18 times
+the file's size on the heap every time (a 94 KB Rust file, 1.7 MB). Keep
+one stream and one tokenbuf, and reset them between inputs (2.10.1,
+[ADR 0034](../adr/0034-reusing-streams-and-registry-order.md)):
+
+```cyrius
+var s = 0;
+var tb = tokenbuf_new();
+# ... for each file:
+if (s == 0) { s = tokenize_stream_new(lang); }
+else { if (tokenize_stream_reset(s, lang) == 0) { return 0; } }   # unknown grammar
+if (s == 0) { return 0; }                                         # unknown grammar
+tokenbuf_reset(tb);
+tokenize_stream_feed(s, src, n);
+tokenize_stream_finish(s, tb);
+```
+
+A reset works from any state, finished or not, and into any grammar.
+After it the stream behaves as a new one, and the heap grows only when an
+input is larger than every one before it. A document (below) already
+reuses its buffers across `tokenize_doc_set`.
 
 ### The theme contract
 
@@ -387,7 +441,7 @@ if (s == 0) {
   is a body that is a single token — each for at most
   `VYK_COMPOSE_HOLD_MAX` (8 MiB).
 - `VYK_ERR_FINISHED` (-2) — `tokenize_stream_finish` already
-  ran on this stream; create a fresh one for new input.
+  ran on this stream; `tokenize_stream_reset` it for new input.
 
 Per the **coverage invariant** ([architecture note
 001](../architecture/001-coverage-invariant.md)),

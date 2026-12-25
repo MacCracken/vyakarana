@@ -5,7 +5,8 @@
 # visibility modifiers). Shares the defaults: same ident class,
 # same operators, same three string types. The differences from
 # typescript.cyml are the keyword list and the `#!` line: javascript
-# routes `node` scripts and reads a leading `#!` as one token (2.6.2).
+# routes `node` scripts and reads a leading `#!` as one token (2.6.2),
+# `deno` ones since 2.10.1.
 #
 # Corpus: tests/corpus/concept.js (hand-rolled stand-in per
 # ADR 0006 — vidya doesn't yet ship a JS reference sample).
@@ -20,7 +21,7 @@
 [grammar]
 name = "javascript"
 extensions = [".js", ".mjs", ".cjs"]
-shebangs = ["node"]
+shebangs = ["node", "deno"]
 
 [defaults]
 # `#!/usr/bin/env node` routes here, and ES2023 makes a leading `#!`

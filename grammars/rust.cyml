@@ -26,9 +26,12 @@
 [grammar]
 name = "rust"
 extensions = [".rs"]
+shebangs = ["rust-script"]     # 2.10.1
 
 [defaults]
-shebang = false
+# A first `#!` line is one token; `#![no_std]` is an attribute, never a
+# shebang, as rustc has it (2.10.1).
+shebang = true
 whitespace = true
 
 ident_start = "A-Za-z_$"

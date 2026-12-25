@@ -26,7 +26,8 @@ from this file.
   from `scripts/audit/`.
 - **Toolchain catch-ups** are user-directed patch releases at any point
   in the train (pin → re-vendor → gates → byte-identical output A/B).
-  They never carry other work.
+  They carry other work only when the user asks for both, and then the
+  A/B runs on the pin move alone, before anything else changes.
 - **Standing constraints.** The ten-kind palette, the `Token` layout
   and the streaming API change only with an ADR (CLAUDE.md §Do not).
   No regex rule type unless a grammar genuinely cannot be expressed
@@ -37,10 +38,7 @@ from this file.
 
 ## Scheduled
 
-Nothing. The 2.9.x arc (2.9.1 – 2.9.12) is complete: what it shipped is
-in [`CHANGELOG.md`](../../CHANGELOG.md), and its closing audit in
-[`docs/audit/2026-10-27-2.9.12-closeout-audit.md`](../audit/2026-10-27-2.9.12-closeout-audit.md).
-The known limits a next release could take on are listed in
+Nothing, and no issue under [`issues/`](./issues/) is open. The known limits a next release could take on are listed in
 [`state.md`](./state.md) (Known limits). An entry goes here when the user
 schedules one, and each ships only when the gates are green and, where it
 adds a gate, that gate is shown to fail on the release before.
@@ -63,8 +61,8 @@ adds a gate, that gate is shown to fail on the release before.
 |---|---|
 | A grammar needs a distinction the ten kinds cannot express | Defer adding a kind; check whether a theme can distinguish by token text first |
 | Consumers want parsing, not tokens | Point them at a parser library; vyakarana stops at tokens |
-| Streaming complexity keeps concentrating in the drain (holds, watches, groups, the marker window) | Every drain decision reads scanner-reported state (ADR 0028); every drain change is gated by `fuzz/chunk_invariance.fcyr` (all 52 corpora at 8 chunk sizes and two-feed splits every 37 bytes, 92 shapes at every offset) and swept by `stream-sweep.sh`'s every-offset split of every corpus at each audit |
+| Streaming complexity keeps concentrating in the drain (holds, watches, groups, the marker window) | Every drain decision reads scanner-reported state (ADR 0028); every drain change is gated by `fuzz/chunk_invariance.fcyr` (all 52 corpora at 8 chunk sizes and two-feed splits every 37 bytes, 99 shapes at every offset, on new streams and on one reset between them) and swept by `stream-sweep.sh`'s every-offset split of every corpus at each audit |
 | Gates that pass on inputs too narrow to fail — the recurring theme of the 2.3.4, 2.5.2, 2.6.x, 2.9.x and 2.9.12 audits | Every new gate is shown to fail against the previous release before it ships, and against deliberately broken code |
 | A change that reads a construct further than before — to the end of the input — swallows real documents without an error token (2.9.10's fences, the 2.9.12 audit) | `scripts/audit/ab-sweep.sh` over real files before it ships, read by largest token, not only by error count |
-| Public API added in patches (2.9.8, 2.9.11) | Additive only, each behind an ADR; a contract break is 3.0.0 |
+| Public API added in patches (2.9.8, 2.9.11, 2.10.1) | Additive only, each behind an ADR; a contract break is 3.0.0 |
 | A per-token cost added for one grammar's feature slows every scan of that grammar (2.9.5's inline rules, found six releases later) | `scripts/bench-paired.sh` against the arc's first tag, not only the last |

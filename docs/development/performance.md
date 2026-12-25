@@ -14,8 +14,9 @@ the absolute values.
 
 Hardware on which the baseline below was captured: Linux x86_64,
 kernel 7.2.11-arch1-1, toolchain 6.7.18, host load 0.2 – 0.9 (the
-tables under §History were captured on earlier kernels and toolchains,
-the 2.3.0 one on 7.1.5-arch1-1). Local dev machine, not a controlled
+latency table is 2.10.0's, the sizes 2.10.1's; the tables under §History
+were captured on earlier kernels and toolchains, the 2.3.0 one on
+7.1.5-arch1-1). Local dev machine, not a controlled
 benchmark host — variance ~±10% between runs.
 
 ---
@@ -24,11 +25,15 @@ benchmark host — variance ~±10% between runs.
 
 | Artifact                    | Size (bytes) | Size (KB) | Notes                                         |
 |-----------------------------|-------------:|----------:|-----------------------------------------------|
-| `build/vyk` (CLI binary)    |    416,256 |   406.5 | Includes 49 compacted grammars (`src/grammar_blobs.cyr` 88,612 bytes) |
-| `build/vyk`, `CYRIUS_DCE=1` |    317,952 |   310.5 | Same tree, dead fns compacted out — **what releases ship**; `scripts/check-size.sh` reports it (a 300 KiB limit from 2.9.0 to 2.9.7; none since, ADR 0029) |
-| `dist/vyakarana.cyr`        |    473,365 |   462.3 | Single-file bundle for `cyrius deps` (9,435 lines by `wc -l`) |
+| `build/vyk` (CLI binary)    |    331,848 |   324.1 | Includes 49 compacted grammars (`src/grammar_blobs.cyr` 88,836 bytes) |
+| `build/vyk`, `CYRIUS_DCE=1` |    244,208 |   238.5 | Same tree, dead fns compacted out — **what releases ship**; `scripts/check-size.sh` reports it (a 300 KiB limit from 2.9.0 to 2.9.7; none since, ADR 0029) |
+| `dist/vyakarana.cyr`        |    479,050 |   467.8 | Single-file bundle for `cyrius deps` (9,535 lines by `wc -l`) |
 
-**Re-captured 2026-10-27 at `2.10.0`, 6.7.18 toolchain.** Over the
+**Re-captured 2026-12-24 at `2.10.1`, 6.7.24 toolchain.** 2.10.0 →
+2.10.1: 416,256 → 331,848 (DCE 317,952 → 244,208), nearly all of it the
+compiler: 2.10.0's own source builds to 331,568 bytes on 6.7.24.
+
+**2026-10-27 at `2.10.0`, 6.7.18 toolchain.** Over the
 2.9.x arc, 2.9.0 → 2.10.0: 342,336 → 416,256 (DCE 252,224 → 317,952; the
 bundle 342,875 → 473,365). It is all features: three grammars (nasm,
 mdx, lean); the heredoc rule's computed closers and options (ADR 0030);
@@ -64,6 +69,27 @@ combined-asm-arm and grammar-load-shell faster (−3.1 %, −1.3 %, −3.5 %;
 2.9.0's compacted blobs load faster, ADR 0029). That table was paired at
 a tenth of the iterations on a loaded host, so read ±5 % as level; the
 note below has this arc's paired ratios.
+
+## Bench note (2.10.1, 2026-12-24) — the 6.7.24 compiler
+
+Two paired runs on a loaded host (load 33 – 50), so ratios only; the
+table above is still 2.10.0's, from a quiet one. The first is 2.10.0 as
+released (6.7.18) against 2.10.1 (6.7.24). The second builds both sources
+with 6.7.24, which leaves only 2.10.1's own changes:
+
+| Benchmark                  | 2.10.1 / 2.10.0, each on its pin | Both on 6.7.24 (IQR)     |
+|----------------------------|---------------------------------:|--------------------------|
+| tokenize/shell-small       |                          −41.6 % | −0.6 % (−3.2 … +1.8 %)   |
+| tokenize/rust-small        |                          −43.8 % | 0.0 % (−7.4 … +13.4 %)   |
+| tokenize/json-small        |                          −30.8 % | −5.1 % (−8.5 … +37.0 %)  |
+| tokenize/html-compose      |                          −43.7 % | −3.9 % (−9.5 … +1.4 %)   |
+| detect/path-shell          |                          −50.0 % | −9.3 % (−21.6 … −2.3 %)  |
+| detect/content-python      |                          −52.9 % | +3.7 % (−2.9 … +25.9 %)  |
+| detect/combined-asm-arm    |                          −23.3 % | +1.2 % (−23.9 … +4.2 %)  |
+| blob/grammar-load-shell    |                          −45.1 % | +5.9 % (−14.0 … +9.9 %)  |
+
+The speedup is the compiler's. 2.10.1's own changes are level within the
+noise of that host.
 
 ## Bench note (2.10.0, 2026-10-27) — the 2.9.x arc, paired
 

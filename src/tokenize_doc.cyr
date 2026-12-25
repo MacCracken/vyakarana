@@ -165,7 +165,7 @@ fn _td_fail(d) {
     store64(d + 88, 0);
     store64(d + 96, tokenbuf_count(load64(d + 8)));
     store64(d + 104, 0);
-    _tokenbuf_reset(load64(d + 8));
+    tokenbuf_reset(load64(d + 8));
     store64(d + 32, 0);
     store64(d + 112, 0);
     return VYK_ERR_OVERFLOW;
@@ -187,7 +187,7 @@ fn _td_whole(d, src, n, at, eo, delta) {
     var tk = load64(d + 8);
     var em = load64(d + 16);
     _stream_reset(s);
-    _tokenbuf_reset(em);
+    tokenbuf_reset(em);
     if (n > 0) {
         if (tokenize_stream_feed(s, src, n) != VYK_OK) { return tokenbuf_count(tk); }
     }
@@ -235,7 +235,7 @@ fn tokenize_doc_set(d, src, n) {
     var before = tokenbuf_count(tk);
     if ((src == 0) || (n < 0)) { n = 0; }
     _stream_reset(s);
-    _tokenbuf_reset(tk);
+    tokenbuf_reset(tk);
     store64(d + 32, 0);
     store64(d + 112, 0);
     _td_ck_add(d, 24, 0, 0);
@@ -319,7 +319,7 @@ fn tokenize_doc_edit(d, src, n, at, removed, inserted) {
         if (tokenize_stream_feed(s, src + c0, f - c0) != VYK_OK) { bad = 1; }
     }
     var fed = f - c0;
-    _tokenbuf_reset(em);
+    tokenbuf_reset(em);
     store64(d + 56, 0);
     var i = 0;
     while (i <= r) {

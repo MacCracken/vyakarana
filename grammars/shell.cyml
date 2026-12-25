@@ -15,6 +15,7 @@
 [grammar]
 name = "shell"
 extensions = [".sh", ".bash", ".zsh"]
+filenames = [".bashrc", ".bash_profile", ".zshrc", ".profile", ".zprofile"]   # 2.10.1
 shebangs = ["sh", "bash", "zsh", "dash"]
 
 [defaults]

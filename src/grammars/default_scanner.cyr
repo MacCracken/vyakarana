@@ -112,6 +112,14 @@ fn _ds_try_shebang(g, src, src_len, i) {
     if (src_len < 2) { return 0; }
     if (load8(src) != 35) { return 0; }      # #
     if (load8(src + 1) != 33) { return 0; }  # !
+    # `#![` is a Rust inner attribute (`#![no_std]`), blanks before the `[`
+    # or not, as rustc reads it. No interpreter's path starts with `[`, so
+    # this holds for every grammar (2.10.1). Only this line's blanks: rustc
+    # looks past the line break too, but a stream has settled a shebang
+    # line by then.
+    var a = 2;
+    while ((a < src_len) && ((load8(src + a) == 32) || (load8(src + a) == 9))) { a = a + 1; }
+    if ((a < src_len) && (load8(src + a) == 91)) { return 0; }
     var j = i;
     while (j < src_len) {
         if (load8(src + j) == 10) { return j - i; }
@@ -243,7 +251,7 @@ fn _ds_inner_tb() {
         vec_push(_ds_inner_pool, t);
     }
     var itb = vec_get(_ds_inner_pool, _ds_depth);
-    _tokenbuf_reset(itb);
+    tokenbuf_reset(itb);
     return itb;
 }
 

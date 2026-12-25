@@ -35,9 +35,10 @@
 [grammar]
 name = "ocaml"
 extensions = [".ml", ".mli"]
+shebangs = ["ocaml", "ocamlrun"]   # 2.10.1
 
 [defaults]
-shebang = false
+shebang = true
 whitespace = true
 
 ident_start = "A-Za-z_"

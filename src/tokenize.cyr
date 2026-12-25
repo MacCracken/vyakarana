@@ -136,6 +136,7 @@
 #                 tokenize_stream_feed
 #                 tokenize_stream_drain
 #                 tokenize_stream_finish
+#                 tokenize_stream_reset       (2.10.1, ADR 0034)
 #                 tokenize_stream_free
 #   pull adapter  tokenize_stream_next        (2.0.2)
 #                 tokenize_stream_kind
@@ -145,8 +146,10 @@
 #   registry      has_grammar
 #                 list_languages_into
 #                 bootstrap_grammars
-#                 grammar_load, registry_add, registry_find_by_name
-#                 (a consumer's own grammars; src/grammar.cyr)
+#                 grammar_load, grammar_is_bundled (2.10.1),
+#                 registry_init, registry_add, registry_find_by_name
+#                 (a consumer's own grammars; src/grammar.cyr, whose
+#                 §Registry states the order they can rely on, ADR 0034)
 #   detection     detect_language, detect_language_from_content,
 #                 detect_language_combined, detect_language_registered
 #                 (2.9.8; src/detect.cyr, ADRs 0015, 0025, 0031)
@@ -154,7 +157,7 @@
 #                 tokenize_doc_changed_first / _old / _new
 #                 (2.9.11, src/tokenize_doc.cyr, ADR 0033)
 #   tokens        tokenbuf_new / _count / _kind / _start / _len / _push,
-#                 kind_name, kind_is_valid, the TK_* kinds
+#                 tokenbuf_reset (2.10.1), kind_name, kind_is_valid, the TK_* kinds
 #                 (src/token.cyr, ADR 0002)
 #   LSP bridge    lsp_kind_from_token_type, lsp_kind_from_standard_index
 #                 (src/lsp.cyr, ADR 0012)
@@ -266,7 +269,9 @@ var VYK_ERR_FINISHED  = (0 - 2);   # feed after finish
 
 var _grammars_bootstrapped = 0;
 
-# Load every bundled grammar on first use. Idempotent.
+# Load every bundled grammar on first use, after whatever is already
+# registered. Idempotent. The order is a contract (src/grammar.cyr
+# §Registry, ADR 0034).
 fn bootstrap_grammars() {
     if (_grammars_bootstrapped == 1) { return 0; }
     _grammars_bootstrapped = 1;
@@ -1372,7 +1377,7 @@ fn _stream_drain_g(s, out_tb, g, lim, finishing, in_rg) {
     # stream contract unreachable in practice. 2.5.2 audit P1-4.
     var temp_tb = load64(s + 88);
     if (temp_tb == 0) { return 0; }
-    _tokenbuf_reset(temp_tb);
+    tokenbuf_reset(temp_tb);
     var mid_stream = abs_offset;
     if (in_rg == 1) { mid_stream = load64(s + 272); }
     if (mid_stream > 0) {
@@ -2004,7 +2009,8 @@ fn tokenize_stream_finish(s, out_tb) {
 # rewritten heredoc delimiter, an inline literal's closer) is not saved.
 var STREAM_STATE_SIZE = 208;
 
-# A freshly made stream's fields, keeping its buffers and grammar.
+# A freshly made stream's fields, keeping its buffers and grammar
+# (`tokenize_stream_reset` and the documents).
 fn _stream_reset(s) {
     store64(s + 8, 0);
     store64(s + 32, 0);
@@ -2021,7 +2027,7 @@ fn _stream_reset(s) {
     store64(s + 216, (0 - 1));
     store64(s + 280, 0);
     store64(s + 288, 0);
-    _tokenbuf_reset(load64(s + 56));
+    tokenbuf_reset(load64(s + 56));
     return 0;
 }
 
@@ -2254,14 +2260,38 @@ fn _vyk_handcoded(src, n, lang) {
     return 0;
 }
 
-# Release the stream's internal buffer. The caller-owned tokenbuf
-# (passed to drain/finish) is NOT freed — it's the caller's
-# responsibility. Stream handle is invalid after free.
+# Start a new input on `s`, in `lang`, whatever state it is in — fed,
+# drained, finished, half iterated. From here it behaves as a stream
+# `tokenize_stream_new(lang)` just made, but keeps the buffers it has
+# grown: the bump heap takes nothing back, so a new stream per input
+# costs about 18 times the input each (a 94 KB Rust file, 1.7 MB), where
+# one stream reset between inputs costs its largest input once (2.10.1,
+# ADR 0034).
+#
+# Returns 1. Returns 0 and leaves the stream as it was when no grammar
+# has that name, or when `s` is 0 or freed: make a new one.
+# Tokens already drained to the caller's tokenbuf are untouched; those in
+# the pull adapter's staging are dropped.
+fn tokenize_stream_reset(s, lang) {
+    if (s == 0) { return 0; }
+    if (load64(s) == 0) { return 0; }      # freed: it has no buffers
+    bootstrap_grammars();
+    var g = registry_find_by_name(lang);
+    if (g == 0) { return 0; }
+    _stream_reset(s);
+    store64(s + 24, g);
+    return 1;
+}
+
+# End the stream: its handle is invalid from here, and every call on it
+# returns harmlessly. The caller-owned tokenbuf (passed to drain/finish)
+# is the caller's and is not touched.
+#
+# This gives no memory back. The buffers came from `alloc`, a bump heap
+# that frees nothing on its own; to tokenize many inputs, keep one stream
+# and `tokenize_stream_reset` it.
 fn tokenize_stream_free(s) {
     if (s == 0) { return 0; }
-    # No-op for the buffer alloc — Cyrius's bump allocator doesn't
-    # free individual allocations. Future allocator backends can
-    # free the buf here.
     store64(s,      0);
     store64(s + 8,  0);
     store64(s + 16, 0);

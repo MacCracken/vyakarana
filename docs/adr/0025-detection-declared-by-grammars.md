@@ -79,7 +79,10 @@ What the declarations mean:
   `Makefile.in.in` and `Makefile.orig` included, route as before.)*
 - `shebangs` — interpreter basenames, prefix-matched (`python3`,
   `bash5`). A grammar that lists any must have `shebang = true`, so
-  the line it was detected by is one token.
+  the line it was detected by is one token. *(Amended 2.10.1: rust
+  lists `rust-script`, and `#![no_std]` on a first line is an
+  attribute, so a `#!` whose next non-blank byte on the line is `[` is
+  a shebang in no grammar.)*
 
 The checks:
 

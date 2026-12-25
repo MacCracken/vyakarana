@@ -188,7 +188,7 @@ Trust boundary:
   documents differed from one feed past the heredoc hold bound, and
   chunked streaming took 10–29 s on four inputs.
 
-State at 2.10.0 (the code of 2.9.12): 0 CRITICAL, 0 HIGH open. Every numbered finding of
+State at 2.10.1: 0 CRITICAL, 0 HIGH open. Every numbered finding of
 the 2026-04-23 baseline and the 1.x / 2.x passes is closed —
 FINDING-002 to 005 (unchecked `alloc()` returns, silent truncation at
 `VYK_SRC_CAP` and `GRAMMAR_FILE_CAP`, u32 `Token.start` /

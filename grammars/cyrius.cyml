@@ -23,7 +23,9 @@
 name = "cyrius"
 # `.cyml` belongs to the cyml grammar; it was listed here too until
 # 2.6.2, when the arrays became checked declarations (ADR 0025).
-extensions = [".cyr"]
+# `.tcyr` / `.bcyr` / `.fcyr` are its tests, benchmarks and fuzz
+# harnesses (2.10.1).
+extensions = [".cyr", ".tcyr", ".bcyr", ".fcyr"]
 
 [defaults]
 shebang = false

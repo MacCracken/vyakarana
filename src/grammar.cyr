@@ -1530,9 +1530,34 @@ fn grammar_load(path) {
     return _gp_parse(buf, n);
 }
 
+# 1 if `grammar_load(path)` reads the copy embedded in the bundle, 0 if
+# it reads the file: only the exact string `grammars/<name>.cyml` of a
+# bundled grammar is one. An absolute path, `./grammars/rust.cyml` or a
+# 0 path is not (2.10.1, ADR 0034).
+fn grammar_is_bundled(path) {
+    if (path == 0) { return 0; }
+    if (_grammar_blob_data(path) == 0) { return 0; }
+    return 1;
+}
+
 # ── Registry ────────────────────────────────
-# A flat vec of grammar handles. `registry_init` is idempotent so
-# `bootstrap_grammars` can call it lazily.
+# A flat vec of grammar handles, in the order they were added.
+#
+# What a consumer that registers grammars of its own can rely on — a
+# supported contract since 2.10.1 (ADR 0034), held by the "2.10.1
+# registry order" tests:
+#
+#   1. `registry_init()` is idempotent: it makes the registry once and
+#      returns the same one, with whatever it holds, from then on.
+#   2. `registry_add(g)` before `bootstrap_grammars()` is honoured:
+#      bootstrapping neither clears nor replaces what is there.
+#   3. `bootstrap_grammars()` appends the bundled grammars after it, once.
+#   4. A name finds the FIRST registered grammar that has it. Declared
+#      routes and fence tags break their ties the same way.
+#
+# So: `registry_add` your grammars, then `bootstrap_grammars()` (or let
+# the first `tokenize_stream_new` do it), and yours win by name.
+# `list_languages_into` lists a name once per grammar that has it.
 
 var _registry = 0;
 
@@ -1541,8 +1566,12 @@ fn registry_init() {
     return _registry;
 }
 
+# Register `g`. A 0 — what `grammar_load` returns for a file it cannot
+# read or parse — is ignored, so `registry_add(grammar_load(path))` is
+# safe: through 2.10.0 it was stored, and the next lookup crashed.
 fn registry_add(g) {
     registry_init();
+    if (g == 0) { return 0; }
     vec_push(_registry, g);
     return 0;
 }

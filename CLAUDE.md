@@ -47,7 +47,7 @@ Through the 6.5.x pins it treated a present `lib/<mod>.cyr` as
 satisfied, so the vendored stdlib silently stayed at whatever
 snapshot first populated it — between 2.2.2 and 2.3.0 `lib/` sat at
 a 6.0.x vintage across two pin bumps. Since 6.6.20 a plain `cyrius
-deps` refreshes it (CHANGELOG 2.4.3; re-checked at 6.7.18 on 2026-10-23).
+deps` refreshes it (CHANGELOG 2.4.3; re-checked at 6.7.24 on 2026-12-24).
 **After any pin change, `rm -rf lib && cyrius deps` anyway** — it
 costs nothing, and an older pin may not refresh.
 
@@ -69,8 +69,8 @@ at build time. Verified in 2.3.3 by appending garbage to
 `lib/str.cyr` and rebuilding: still `OK`. So a stale `lib/` does
 **not** silently build you against the wrong stdlib; it makes the
 tree *describe* a version it isn't on and misleads anyone reading
-it — silently: at 6.7.18 garbage appended to `lib/str.cyr` builds
-byte-identical with no warning (re-checked in 2.10.0; the driver
+it — silently: at 6.7.24 garbage appended to `lib/str.cyr` builds
+byte-identical with no warning (re-checked in 2.10.1; the driver
 carries a "shadows version-pinned" warning that does not fire on
 `build`, `test` or `distlib`), so only the whole-tree diff above
 catches it. (This paragraph used to
@@ -226,8 +226,8 @@ Cyrius code. When dialect is unclear, read `cyrius/programs/*.cyr`
 - `break` inside a `while` with `var` declarations is unreliable;
   use a flag + `continue` pattern instead.
 - Write `return 0;` (or the real value), never a bare `return;`,
-  and `(0 - N)`, never `-N`. Older pins rejected both; at 6.7.18 both
-  compile and evaluate right (re-checked in 2.10.0), but the house
+  and `(0 - N)`, never `-N`. Older pins rejected both; at 6.7.24 both
+  compile and evaluate right (re-checked in 2.10.1), but the house
   style reads the same at every pin.
 - `var` is **block-scoped**. Re-declaring a name already bound in
   the *same* block is a `duplicate variable` error; shadowing an
@@ -280,7 +280,7 @@ Cyrius code. When dialect is unclear, read `cyrius/programs/*.cyr`
   upstream of all of them.
 - Do not add a token kind, change the `Token` layout, or change
   the public streaming API — `tokenize_stream_new` / `_feed` /
-  `_drain` / `_finish` / `_free`, plus `has_grammar`,
+  `_drain` / `_finish` / `_reset` / `_free`, plus `has_grammar`,
   `list_languages_into`, `bootstrap_grammars` and the rest of the
   list in `src/tokenize.cyr`'s header (pull adapter, registry,
   detection, documents, tokens), which is authoritative — without an ADR

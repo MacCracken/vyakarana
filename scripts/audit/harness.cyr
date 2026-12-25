@@ -67,7 +67,7 @@ fn _rnd() {
 # Each run tokenizes `n` bytes at `src` into `tb` (reset first).
 
 fn _run_whole(lang, src, n, tb) {
-    _tokenbuf_reset(tb);
+    tokenbuf_reset(tb);
     var s = tokenize_stream_new(lang);
     if (s == 0) { return 0; }
     tokenize_stream_feed(s, src, n);
@@ -79,7 +79,7 @@ fn _run_whole(lang, src, n, tb) {
 # Feeds ending at each of `ncuts` offsets in `cuts`, then the rest;
 # `nd` drains after each feed.
 fn _run_cuts(lang, src, n, cuts, ncuts, nd, tb) {
-    _tokenbuf_reset(tb);
+    tokenbuf_reset(tb);
     var s = tokenize_stream_new(lang);
     if (s == 0) { return 0; }
     var off = 0;
@@ -105,7 +105,7 @@ fn _run_cuts(lang, src, n, cuts, ncuts, nd, tb) {
 }
 
 fn _run_chunk(lang, src, n, chunk, tb) {
-    _tokenbuf_reset(tb);
+    tokenbuf_reset(tb);
     var s = tokenize_stream_new(lang);
     if (s == 0) { return 0; }
     var off = 0;
@@ -122,7 +122,7 @@ fn _run_chunk(lang, src, n, chunk, tb) {
 }
 
 fn _run_rand(lang, src, n, maxc, tb) {
-    _tokenbuf_reset(tb);
+    tokenbuf_reset(tb);
     var s = tokenize_stream_new(lang);
     if (s == 0) { return 0; }
     var off = 0;
@@ -445,7 +445,7 @@ fn _h_marker(i) {
 # One feed through a reused stream (the per-offset runs above make a
 # stream each; at a megabyte, every offset, that would not fit).
 fn _h_whole(s, src, n, tb) {
-    _tokenbuf_reset(tb);
+    tokenbuf_reset(tb);
     _stream_reset(s);
     if (n > 0) { tokenize_stream_feed(s, src, n); }
     tokenize_stream_finish(s, tb);
@@ -591,7 +591,7 @@ fn _main() {
         var cf = _atoi(p2);
         if (kf < 1) { kf = 1; }
         if (cf < 1) { cf = 1; }
-        _tokenbuf_reset(got);
+        tokenbuf_reset(got);
         var sf = tokenize_stream_new(lang);
         var off = 0;
         var maxlive = 0;

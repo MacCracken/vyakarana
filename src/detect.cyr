@@ -150,6 +150,12 @@ fn _detect_4byte(path, n) {
 fn _detect_5plus(path, n) {
     if (n >= 5) {
         if (memeq(path + n - 5, ".html", 5) == 1) { return "html"; }
+        # Cyrius's tests, benchmarks and fuzz harnesses — what `cyrius test`,
+        # `bench` and `fuzz` run. Unrouted through 2.10.0, a consumer with
+        # its own opening-line sniff showed them as markdown (owl; 2.10.1).
+        if (memeq(path + n - 5, ".tcyr", 5) == 1) { return "cyrius"; }
+        if (memeq(path + n - 5, ".bcyr", 5) == 1) { return "cyrius"; }
+        if (memeq(path + n - 5, ".fcyr", 5) == 1) { return "cyrius"; }
         if (memeq(path + n - 5, ".nasm", 5) == 1) { return "nasm"; }
         if (memeq(path + n - 5, ".lean", 5) == 1) { return "lean"; }
         if (memeq(path + n - 5, ".scss", 5) == 1) { return "scss"; }
@@ -245,6 +251,9 @@ fn _detect_tool_suffix(s, len) {
     if (_detect_ieq(s, len, "diff") == 1) { return 1; }
     if (_detect_ieq(s, len, "dockerignore") == 1) { return 1; }   # BuildKit's per-Dockerfile ignore file
     if (_detect_ieq(s, len, "cmake") == 1) { return 1; }          # CMake's generated Makefile.cmake
+    if (_detect_ieq(s, len, "swp") == 1) { return 1; }            # vim's swap file of a dotfile: `.bashrc.swp`
+    if (_detect_ieq(s, len, "swo") == 1) { return 1; }
+    if (_detect_ieq(s, len, "zwc") == 1) { return 1; }            # zcompile's bytecode: `.zshrc.zwc`
     return 0;
 }
 
@@ -267,6 +276,13 @@ fn _detect_basename(path, n) {
     if (_detect_fname(path, n, "Makefile") == 1) { return "makefile"; }
     if (_detect_fname(path, n, "makefile") == 1) { return "makefile"; }
     if (_detect_fname(path, n, "GNUmakefile") == 1) { return "makefile"; }
+    # Shell startup files (2.10.1). They have no extension and rarely a
+    # shebang, so nothing else routes them.
+    if (_detect_fname(path, n, ".bashrc") == 1) { return "shell"; }
+    if (_detect_fname(path, n, ".bash_profile") == 1) { return "shell"; }
+    if (_detect_fname(path, n, ".zshrc") == 1) { return "shell"; }
+    if (_detect_fname(path, n, ".profile") == 1) { return "shell"; }
+    if (_detect_fname(path, n, ".zprofile") == 1) { return "shell"; }
     return 0;
 }
 
@@ -430,10 +446,9 @@ fn _detect_shebang(src, src_len) {
     var wlen = _detect_iw_len;
 
     # Match the interpreter name. Dispatch on its first byte so only
-    # the patterns that can match are tried — every pattern's first
-    # byte is distinct except the `p` group (`python`, `php`, `pwsh`,
-    # `powershell`; none is a prefix of another, so order only
-    # matters for speed — python first). Every pattern needs
+    # the patterns that can match are tried. No pattern in a group is a
+    # prefix of another, so order within one only matters for speed —
+    # python first. Every pattern needs
     # `wlen >= 2`, which also keeps the first-byte read inside the
     # word. Each name is a grammar's `shebangs` entry (ADR 0025).
     if (wlen < 2) { return 0; }
@@ -448,6 +463,7 @@ fn _detect_shebang(src, src_len) {
     }
     if (c0 == 100) {                                   # d
         if ((wlen >= 4) && (memeq(src + word_start, "dash", 4) == 1)) { return "shell"; }
+        if ((wlen >= 4) && (memeq(src + word_start, "deno", 4) == 1)) { return "javascript"; }
         return 0;
     }
     if (c0 == 115) {                                   # s
@@ -456,6 +472,7 @@ fn _detect_shebang(src, src_len) {
         # interpreter. (`ksh` is NOT matched — it starts with `k`.
         # The pre-2.5.1 comment here claimed it was.)
         if ((wlen <= 3) && (memeq(src + word_start, "sh", 2) == 1)) { return "shell"; }
+        if ((wlen >= 5) && (memeq(src + word_start, "swift", 5) == 1)) { return "swift"; }
         return 0;
     }
     if (c0 == 112) {                                   # p
@@ -477,10 +494,20 @@ fn _detect_shebang(src, src_len) {
     }
     if (c0 == 114) {                                   # r
         if ((wlen >= 4) && (memeq(src + word_start, "ruby", 4) == 1)) { return "ruby"; }
+        if ((wlen >= 11) && (memeq(src + word_start, "rust-script", 11) == 1)) { return "rust"; }
         return 0;
     }
     if (c0 == 108) {                                   # l
         if ((wlen >= 3) && (memeq(src + word_start, "lua", 3) == 1)) { return "lua"; }
+        return 0;
+    }
+    if (c0 == 101) {                                   # e
+        if ((wlen >= 6) && (memeq(src + word_start, "elixir", 6) == 1)) { return "elixir"; }
+        return 0;
+    }
+    if (c0 == 111) {                                   # o
+        # `ocamlrun`, declared beside it, starts with it.
+        if ((wlen >= 5) && (memeq(src + word_start, "ocaml", 5) == 1)) { return "ocaml"; }
         return 0;
     }
     return 0;

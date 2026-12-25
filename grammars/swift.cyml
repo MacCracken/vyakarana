@@ -36,9 +36,10 @@
 [grammar]
 name = "swift"
 extensions = [".swift"]
+shebangs = ["swift"]           # 2.10.1
 
 [defaults]
-shebang = false
+shebang = true
 whitespace = true
 
 # `@` for attributes (`@available`, `@objc`, `@MainActor`).

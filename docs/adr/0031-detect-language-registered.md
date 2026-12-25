@@ -38,7 +38,8 @@ detect_language_registered(path, src, src_len)   -> grammar name, or 0
 
 It reads the registry (bootstrapping the bundled grammars first, as
 `has_grammar` does — a no-op for a consumer that set
-`_grammars_bootstrapped` itself) and routes by declarations alone:
+`_grammars_bootstrapped` itself; *(amended 2.10.1: none needs to —
+register your grammars, then bootstrap, ADR 0034)*) and routes by declarations alone:
 
 1. **Extensions** — the longest declared extension the path ends with,
    case-sensitive (ADR 0025's meaning).

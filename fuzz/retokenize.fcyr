@@ -57,7 +57,7 @@ fn _rt_marker(i) {
 # Tokenize src/n from scratch into `tb` — what one feed of a stream
 # gives (the drain's only scan, every token committed).
 fn _rt_scratch(src, n, tb) {
-    _tokenbuf_reset(tb);
+    tokenbuf_reset(tb);
     tokenize_with_grammar(_rt_g, src, n, tb);
     return 0;
 }
