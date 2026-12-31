@@ -26,7 +26,8 @@
 # Numbers: floats (`3.14`, `6.626e-34`), `1_000`, and RFC 3339 dates /
 # times (`1979-05-27T07:32:00Z`, `1979-05-27 07:32:00`, `07:32:00`) are
 # one number token (ADR 0026). A sign is its own operator, and `inf` /
-# `nan` are keywords, so `+inf` is `+` and a keyword.
+# `nan` are keywords, so `+inf` is `+` and a keyword. A local time without
+# its seconds (`07:32`, TOML 1.1) is a number, `:` and a number.
 
 [grammar]
 name = "toml"

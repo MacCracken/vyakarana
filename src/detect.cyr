@@ -183,6 +183,7 @@ fn _detect_5plus(path, n) {
         if (memeq(path + n - 5, ".rake", 5) == 1) { return "ruby"; }
     }
     if (n >= 6) {
+        if (memeq(path + n - 6, ".blood", 6) == 1) { return "blood"; }
         if (memeq(path + n - 6, ".swift", 6) == 1) { return "swift"; }
         if (memeq(path + n - 6, ".proto", 6) == 1) { return "protobuf"; }
         if (memeq(path + n - 6, ".phtml", 6) == 1) { return "php"; }
@@ -499,6 +500,7 @@ fn _detect_shebang(src, src_len) {
     var c0 = load8(src + word_start);
     if (c0 == 98) {                                    # b
         if ((wlen >= 4) && (memeq(src + word_start, "bash", 4) == 1)) { return "shell"; }
+        if ((wlen >= 5) && (memeq(src + word_start, "blood", 5) == 1)) { return "blood"; }
         return 0;
     }
     if (c0 == 122) {                                   # z

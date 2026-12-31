@@ -1,0 +1,159 @@
+# blood — Blood tokenizer grammar
+#
+# Rule scheme per ADR 0005. Blood is the language of
+# github.com/anomalyco/blood (blood-lang.org), read here as the compiler's
+# own lexer reads it (compiler/syntax/parse/lex.blood) at 0.0.25, the
+# version vidya pins for its samples. It is pre-alpha and promises no
+# compatibility before 1.0. An unrelated
+# language of the same name (jkindrix/blood) shares the `.blood`
+# extension; this grammar is not for it.
+#
+# Corpus: tests/corpus/blood.blood (vidya-backed).
+#
+# An attribute (`@derive`), a definition pin (`@#3fa9c1`) and a quote
+# hole's name (`$name`) are one identifier each, and so is a raw
+# identifier: `r#test` is a name, never the keyword.
+#
+# Most of Blood's words are contextual. One is a keyword here when Blood's
+# own code outside the compiler uses it as one more often than as a name
+# (`service`, `layer`, `scope`, `fork`). `all`, `bundle`, `copy`,
+# `default`, `from`, `linear`, `prop` and `with_timeout` are identifiers,
+# and so are the type names (`u64`, `str`, `buf`, `simd`), which the
+# language does not reserve.
+#
+# Known limits:
+#   - `$name` and `${expr}` in a string are not re-tokenized (ADR 0003),
+#     and a quote inside a hole ends the string there:
+#     `"${xs.join(", ")}"` is a string, `, ` and a string.
+#   - A digit run with two `_` in a row splits: `1__0`.
+
+[grammar]
+name = "blood"
+extensions = [".blood"]
+shebangs = ["blood"]
+
+[defaults]
+shebang = true
+whitespace = true
+
+# `$` starts an identifier only before a byte that continues one: `${` and
+# `$(` are the operator `$`. `#` continues one for `r#name` and `@#hash`
+# alone — it starts no other Blood token.
+ident_start = "A-Za-z_@$"
+ident_lead  = "$"
+ident_cont  = "A-Za-z0-9_#"
+
+# Blood's identifiers are ASCII; this is for the text of a string nested
+# in another's hole, which reads as code (see the header).
+unicode_ident = true
+
+number_decimal = true
+number_0x      = true
+number_0b      = true
+number_0o      = true
+number_float   = true      # `1.5`, `1e5`, `2.5e-3` as one number (ADR 0026)
+number_separator = "_"    # `1_000` (ADR 0026)
+# `pair.0.1` is two field reads, as Blood's lexer has it.
+number_tuple_index = true
+# Type suffixes join the literal: `1u32`, `0xffu8`, `1.2_f64`.
+number_suffixes = ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64"]
+# `b"…"` bytes and `c"…"` C strings join their prefix; `r"…"` has no
+# escapes (ADR 0027). `r#"…"#` has a rule of its own.
+string_prefixes = ["b", "c"]
+raw_string_prefixes = ["r"]
+
+special_vars = false
+
+# `'x'`, `'\n'`, `'\u{1F600}'` are one TK_STRING (ADR 0010, 0024).
+char_literal = true
+
+# Operators, longest-match. `..=` and the compound assignments are two
+# tokens to Blood's lexer and one spelling to its parser, which wants them
+# unspaced.
+operators = [
+    "<<=", ">>=", "..=", "...",
+    "<<", ">>",
+    "&&", "||", "??",
+    "==", "!=", "<=", ">=",
+    "=>", "->", "..",
+    "+=", "-=", "*=", "/=", "%=",
+    "&=", "|=", "^=",
+    "=", "+", "-", "*", "/", "%",
+    "!", "~", "&", "|", "^",
+    "<", ">", "?",
+    "$",
+    # No Blood token starts with these. They are here for a string nested
+    # in another's hole (see the header), whose text reads as code:
+    # `"${xs.join("\\n")}"` is valid and must give no error token.
+    "\\", "'", "`", "#",
+]
+
+punctuation = [
+    "(", ")", "{", "}", "[", "]",
+    ";", ",", ":", ".",
+]
+
+
+# ── Rules ──────────────────────────────────────────────────────────
+
+# Raw strings with hashes — `r#"…"#`, `r##"…"##` — end at a quote
+# followed by as many `#` as opened them, with no escapes (ADR 0030).
+[[rules]]
+kind = "string"
+match = "heredoc"
+body = "inline"
+start = "r"
+repeat = "#"
+open = "\""
+close = "\""
+
+
+# `//` comments and `///` docs. Blood has no block comments.
+[[rules]]
+kind = "comment"
+match = "line"
+start = "//"
+
+
+# Block string `"""…"""`, before the one-quote rule so the longer opener
+# wins.
+[[rules]]
+kind = "string"
+match = "pair"
+start = "\"\"\""
+end = "\"\"\""
+escape = "\\"
+
+
+[[rules]]
+kind = "string"
+match = "pair"
+start = "\""
+end = "\""
+escape = "\\"
+
+
+[[rules]]
+kind = "keyword"
+match = "words"
+words = [
+    # Declarations
+    "namespace", "fn", "struct", "enum", "trait", "impl", "type",
+    "const", "let", "test", "extern",
+    "service", "layer",
+    # Modifiers and ownership
+    "pub", "priv", "mut", "move", "view", "shareable", "region",
+    # Signatures and contracts
+    "needs", "fails", "where", "requires", "ensures",
+    # Control flow
+    "if", "else", "match", "is",
+    "for", "in", "while", "loop", "recur",
+    "break", "continue", "return",
+    "try", "catch", "fail", "defer", "errdefer", "assert",
+    # Services and structured concurrency
+    "provide", "scope", "fork", "race", "race_ok",
+    # Code as data
+    "quote",
+    # Values
+    "self", "Self", "true", "false",
+]

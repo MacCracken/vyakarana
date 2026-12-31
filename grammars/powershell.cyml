@@ -17,6 +17,9 @@
 #     (`-Path`, `-include`) or a keyword (`-Filter`). They match in lower
 #     case only: `-EQ` is `-` + ident.
 #
+#   - `hidden` and `clean` are identifiers: the one is mostly a parameter
+#     (`-Hidden`), the other a name.
+#
 # Known limits:
 #   - `-` after a variable joins it too: `$i--`, `$i-1` and `$a-$b` have
 #     the identifiers `$i--`, `$i-1` and `$a-`. With spaces they split
@@ -208,8 +211,8 @@ words = [
     "try", "catch", "finally", "throw", "trap",
     # Declarations
     "function", "filter", "param",
-    "begin", "process", "end",
-    "class", "enum", "data",
+    "dynamicparam", "begin", "process", "end",
+    "class", "enum", "data", "static",
     # Module / dot-source
     "using",
     # Boolean / dynamic-language reserved

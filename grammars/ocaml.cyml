@@ -115,6 +115,7 @@ words = [
     "while", "do", "done", "for", "to", "downto",
     # Exception handling
     "try", "raise", "exception",
+    "effect",      # OCaml 5.3
     # Boolean / comparison words
     "true", "false",
     "as", "or", "not",

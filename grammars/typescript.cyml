@@ -8,8 +8,8 @@
 # Contextual words are keywords when TypeScript source, declaration files
 # aside, uses them as one more often than as a name: `keyof`, `is`,
 # `asserts`, `satisfies`, `override`, `constructor`. `get`, `set`,
-# `module`, `out`, `accessor`, `infer` and `unique` (a variable, more than
-# `unique symbol`) are identifiers, and so are the built-in type names
+# `module`, `out`, `using`, `accessor`, `infer` and `unique` (a variable,
+# more than `unique symbol`) are identifiers, and so are the built-in type names
 # (`string`, `number`, `any`). `infer` is the close call: code that uses
 # zod writes `z.infer<typeof T>` far more often than `T extends infer U`,
 # other code and declaration files mostly the latter.

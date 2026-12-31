@@ -143,6 +143,7 @@ words = [
     "@font-face", "@keyframes", "@viewport",
     "@counter-style", "@font-feature-values", "@property",
     "@layer", "@container", "@scope", "@starting-style",
+    "@font-palette-values", "@position-try", "@view-transition",
     # SCSS / Sass-specific at-rules
     "@mixin", "@include", "@function", "@return",
     "@if", "@else", "@each", "@for", "@while",
@@ -151,7 +152,7 @@ words = [
     "@content", "@at-root",
     # Common values
     "from", "to",
-    "important", "inherit", "initial", "unset", "revert",
+    "important", "inherit", "initial", "unset", "revert", "revert-layer",
     # Variable flags (`$a: 1 !default;`). A word is a keyword wherever it
     # stands, so the value in `cursor: default` is one too.
     "default", "global",

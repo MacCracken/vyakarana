@@ -149,8 +149,11 @@ words = [
     "@container",
     "@scope",
     "@starting-style",
+    "@font-palette-values",
+    "@position-try",
+    "@view-transition",
     # Logical / conditional combinators
     "from", "to",
     # Common values that act keyword-y
-    "important", "inherit", "initial", "unset", "revert",
+    "important", "inherit", "initial", "unset", "revert", "revert-layer",
 ]

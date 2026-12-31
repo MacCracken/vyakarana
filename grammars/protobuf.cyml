@@ -20,7 +20,8 @@
 # Known limit: every keyword is one wherever it stands, though protobuf
 # lets a field be called `option`, `max` or `inf`. So `edition`, the
 # first word of an editions file (`edition = "2023";`), is left an
-# identifier: in Google's own files it is always a field's name.
+# identifier: in Google's own files it is always a field's name. So are
+# edition 2024's `export` and `local`, still too rare to weigh.
 
 [grammar]
 name = "protobuf"

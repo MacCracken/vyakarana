@@ -9,8 +9,8 @@
 #
 # The keywords are ECMAScript's reserved words, `enum` aside (a script
 # cannot use it as one), and `let`, `static`, `async`, `of`, `from`, `as`
-# and `undefined`. `get` and `set` are identifiers: in real JavaScript
-# they are names more often than accessors.
+# and `undefined`. `get`, `set` and `using` are identifiers: in real
+# JavaScript they are names more often than accessors or declarations.
 #
 # Known limits:
 #   - A regex literal (`/pat/flags`) is not a token: telling it from a

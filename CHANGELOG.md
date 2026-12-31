@@ -4,6 +4,63 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.11.0] — 2026-12-31
+
+**Blood, the 50th grammar, and a review of every word list against its
+language's current release.** Nine grammars gain words or an operator. The
+Cyrius pin stays at 6.7.24, and the cyrius grammar with it. No token kind,
+`Token` layout or public function changes.
+
+Gates: 2983/2983 tests; fuzz 8/8; smoke OK; lint+fmt exit 0; `cyrius distlib
+--check` clean. `scripts/audit/ab-sweep.sh` over 3,700 real files, 2.10.2 →
+2.11.0: 154 differ, all in the grammars below, none with more error tokens or
+a longer largest token. The shipped DCE build of `vyk` 264,976 → 267,640
+bytes, the default build 356,760 → 359,424; `dist/vyakarana.cyr` 517,858 →
+521,461.
+
+### Added
+
+- **blood** — [Blood](https://github.com/anomalyco/blood), as its compiler's
+  lexer reads it at 0.0.25, the version vidya pins. Attributes (`@derive`),
+  definition pins (`@#3fa9`), quote holes (`$name`) and raw identifiers
+  (`r#test`) are one identifier each; `r#"…"#`, `b"…"`, `c"…"` and `"""…"""`
+  one string; `1.2_f64` and `0xffu8` one number. Its contextual words are
+  keywords where Blood's own code uses them as such more often than as names.
+  Checked token by token against a port of that lexer: no difference over
+  vidya's 44 samples. Over 1,739 files of Blood's repository, 74 differ, each
+  at a quote inside a `${…}` hole (a known limit, as in javascript); none has
+  an error token.
+- `.blood` and a `blood` shebang route to it.
+- Corpus: `tests/corpus/blood.blood`, vidya's `syscalls_and_abi` sample.
+
+### Changed — words and operators
+
+Every list with a published keyword table was compared with it. A contextual
+word is a keyword where real code uses it as one more often than as a name.
+
+- **haskell:** `qualified`, `as`, `hiding`, `forall`, `stock`, `anyclass`,
+  `via`.
+- **crystal:** `for` (`{% for x in xs %}`), `alignof`, `instance_alignof`.
+- **julia:** `public`. **ocaml:** `effect` (5.3).
+- **powershell:** `dynamicparam`, `static`.
+- **css, scss:** `@font-palette-values`, `@position-try`,
+  `@view-transition`, `revert-layer`.
+- **llvm_ir:** the 44 attributes of LLVM 23.1 that were missing, and
+  `ptrtoaddr`.
+- **cpp:** `^^`, C++26's reflection operator, is one token.
+- **Still identifiers,** and now said so in each header: `using` (javascript,
+  typescript), `lazy` (python), `extension` (csharp), `export` and `local`
+  (protobuf), `outer` (julia), `verbatim` (crystal), `hidden` and `clean`
+  (powershell).
+- toml's header names a new limit: a local time without its seconds
+  (`07:32`, TOML 1.1) is a number, `:` and a number.
+
+### Documentation
+
+- `tests/corpus/README.md`: vidya moved its samples to
+  `content/compilers/lexing_and_parsing/`; the re-sync commands follow. They
+  report 14 snapshots as different from vidya 3.0.1's; none is re-synced here.
+
 ## [2.10.2] — 2026-12-25
 
 **A P(-1) pass: audit, repairs, hardening, refactor.** Nine independent

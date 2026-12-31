@@ -8,14 +8,14 @@
 > 2.6.2 it carried a "What X changed" block for every release back to
 > 1.13.0 — trimmed in 2.7.0; the CHANGELOG has all of it.)
 >
-> **Last refresh:** 2026-12-25, at 2.10.2. Read this first, then run the
+> **Last refresh:** 2026-12-31, at 2.11.0. Read this first, then run the
 > gates (CLAUDE.md §Gates) — do not take the "green" below on trust.
 
 ---
 
 ## Current status
 
-- **Version:** `2.10.2` — `VERSION`, `src/version_str.cyr`,
+- **Version:** `2.11.0` — `VERSION`, `src/version_str.cyr`,
   `dist/vyakarana.cyr`, the CHANGELOG header and `docs/man/vyk.1`
   agree; `scripts/smoke.sh` fails when one does not.
 - **Toolchain pin:** `cyrius = "6.7.24"` in `cyrius.cyml`, the single
@@ -41,8 +41,8 @@
   of four stdlib leaves (alloc, string, vec, io). The embedded grammars
   are compacted — comments and blanks outside strings dropped — by a
   POSIX sh + awk generator (ADR 0029); `grammars/` is the readable copy.
-- **Size:** the shipped (`CYRIUS_DCE=1`) `vyk` is 264,976 bytes, the
-  default build 356,760. `scripts/check-size.sh` reports the shipped
+- **Size:** the shipped (`CYRIUS_DCE=1`) `vyk` is 267,640 bytes, the
+  default build 359,424. `scripts/check-size.sh` reports the shipped
   build's size in CI and at release; since 2.9.8 there is no hard limit
   (ADR 0029, amended).
 - **Next release:** none scheduled ([roadmap](./roadmap.md)), and no
@@ -50,9 +50,9 @@
   [`issues/archived/`](./issues/archived/)). The last audit is 2.10.2's
   ([report](../audit/2026-12-24-2.10.2-hardening-audit.md)).
 
-## Gates (green at 2.10.2, 2026-12-25)
+## Gates (green at 2.11.0, 2026-12-31)
 
-- `cyrius build` OK, 0 warnings · `cyrius test` **2910/2910** · smoke
+- `cyrius build` OK, 0 warnings · `cyrius test` **2983/2983** · smoke
   OK (it runs `scripts/check-detect.sh`, and holds every place that
   carries the version to `VERSION`) · `scripts/lint-fmt.sh`
   exit 0 (a lint warning fails it; covers `src/`, `scripts/audit/`,
@@ -60,11 +60,11 @@
   `scripts/check-size.sh` reports · `cyrius fuzz`
   **8/8**, also clean under `--poison=ab` and `--bounds` · `cyrius distlib
   --check` clean.
-- What the fuzz harnesses hold: `chunk_invariance` 99 every-offset shapes,
+- What the fuzz harnesses hold: `chunk_invariance` 102 every-offset shapes,
   on new streams and on one reset between them; `retokenize` edits every
-  offset of every corpus and 21 short texts at every checkpoint spacing
-  1–12, and texts past lowered bounds, 328,021 edits; `consumer_grammar`
-  14,000 cases of generated grammars; `slice` 532,760 windows beside an
+  offset of every corpus and 22 short texts at every checkpoint spacing
+  1–12, and texts past lowered bounds, 342,784 edits; `consumer_grammar`
+  14,000 cases of generated grammars; `slice` 555,832 windows beside an
   unreadable page; `detect`, `grammar_load`, `streaming`, `tokenize`.
 - The audit sweeps are in `scripts/audit/` — real-file coverage,
   poison A/B, streaming invariance, mutation fuzz over vidya, whole-file
@@ -76,7 +76,7 @@
 
 ## Surface
 
-- **49 grammars** (`vyk --list-languages`), **10 token kinds**
+- **50 grammars** (`vyk --list-languages`), **10 token kinds**
   (stable — an ADR and a CHANGELOG entry to change), 12-byte `Token`
   (ADR 0002).
 - **Public API:** the streaming push primitive
@@ -118,10 +118,10 @@
 - **Coverage:** tokens tile the input exactly, for every grammar and
   every input.
 - **Chunk invariance:** streaming output equals a single feed at every
-  split offset for all 52 corpus inputs — the compose grammars
+  split offset for all 53 corpus inputs — the compose grammars
   (markdown, html, vue, svelte, cyml) included since 2.8.0 — gated by
   `fuzz/chunk_invariance.fcyr` (8 chunk sizes, two-feed splits every
-  37 bytes; 99 shapes at every split offset and in 1-, 2- and 3-byte
+  37 bytes; 102 shapes at every split offset and in 1-, 2- and 3-byte
   feeds). It holds for a consumer's grammars too, but for one family: a
   marker with a line break inside it beside a heredoc rule, or a heredoc
   `start` that begins with `(`, can still differ
@@ -165,7 +165,7 @@
   ending (`ci/app.Dockerfile`) or `name.` + a suffix that starts with a
   letter and is not a compression, patch or tool suffix
   (`Makefile.in`, `.bashrc.local`, not `Dockerfile.5.gz`,
-  `.bashrc.swp` or `Gemfile.lock`). 91 suffix routes, 14 file names, 18
+  `.bashrc.swp` or `Gemfile.lock`). 92 suffix routes, 14 file names, 19
   interpreters. The content sniff is a shebang,
   `<?xml`, `<!DOCTYPE html>`, the `.s` / `.S` asm flavour vote, and the
   `.asm` GNU as / NASM vote by line-start directives (ADR 0015).
@@ -195,8 +195,8 @@ None is scheduled; the roadmap lists the ones with a known repair
   ini value that starts with an apostrophe runs to the next one. scss: a
   `//` glued on both sides (`10px//note`) is code.
 - **Quotes nested in a string's `$(…)` or `${…}`:** shell's
-  `"$(cmd "x")"` and a javascript or typescript template inside a template
-  end the outer string early; elixir's `"#{f("ok?")}"` opens one over the
+  `"$(cmd "x")"`, blood's `"${xs.join(", ")}"` and a javascript or
+  typescript template inside a template end the outer string early; elixir's `"#{f("ok?")}"` opens one over the
   code after it.
 - **Regex literals** are no token in javascript, typescript, ruby and
   swift (its bare `/…/`): a quote, a backtick or `//` inside one opens a
@@ -233,7 +233,8 @@ None is scheduled; the roadmap lists the ones with a known repair
   invalid code (2.9.12 audit): Rust `1.e5` / `1.f32` one number (rustc
   rejects both), Python `1..real` and JS `1..toString()` as `1` `.` `.`,
   JS `a?.5:1` as `?.` `5` and `return.5` as `return` `.` `5`. A bare toml
-  key that starts with a digit is a number and an identifier.
+  key that starts with a digit is a number and an identifier, and a local
+  time without seconds (`07:32`, TOML 1.1) a number, `:` and a number.
 - **String prefixes** are declared per grammar, identifier- or
   symbol-shaped (ADR 0027): Julia string macros other than Base's `raw`
   / `r` / `b` / `v` are not declared (prefix + string); a C# 11 raw string
@@ -286,24 +287,26 @@ None is scheduled; the roadmap lists the ones with a known repair
 
 ## Corpus
 
-`tests/corpus/` — 51 corpus files and its README (52 inputs to
+`tests/corpus/` — 52 corpus files and its README (53 inputs to
 `fuzz/chunk_invariance.fcyr`, which streams the README as markdown):
 vidya snapshots where vidya ships a
-sample (ADR 0001; last re-synced in 2.6.2 — at the 2.9.x audit all are
-current but `dependencies.cyml`, which vidya has grown from 10.6 to
-50.7 KB at the 2.9.12 audit; the snapshot is kept, since the every-offset
-sweep over the new one alone takes ten minutes, and that audit swept it
-whole, splits and edits, with 0 fails) and hand-written
-`concept.<ext>` stand-ins elsewhere (ADR 0006). Provenance and the
+sample (ADR 0001; last re-synced in 2.6.2, `blood.blood` added from
+vidya 3.0.4 in 2.11.0). Against vidya 3.0.1, 14 of the older snapshots
+differ and only `phase_d.cyml` is current; vidya's own files give no error
+token. `dependencies.cyml` is kept small on purpose: vidya's is 50.7 KB,
+and the every-offset sweep over it alone takes ten minutes. The rest are
+hand-written stand-ins, `concept.<ext>` (ADR 0006). Provenance and the
 re-sync commands are in `tests/corpus/README.md`. A grammar passes when
 its corpus tokenizes with zero `error` tokens.
 
 ## Consumers (not owned here)
 
-- `owl` 1.6.1, `cyim` 1.13.2 and `vidya` 3.0.0 each pin tag `2.10.0`
-  (cyrius 6.7.18). All three build and pass their own tests
-  against the current bundle, checked in scratch copies through a path
-  override. Taking a newer tag is their call.
+- `owl` 1.6.2, `cyim` 1.14.0 and `vidya` 3.0.1 each pin tag `2.10.2`
+  (cyrius 6.7.24). All three build and pass their own tests
+  against the current bundle, checked in scratch copies whose
+  `[deps.vyakarana]` has a `path` and neither `git` nor `tag`: with those
+  two present the build takes the tag, and tests the old bundle. Taking a
+  newer tag is their call.
 - What 2.10.1 and later let `owl` drop: `_owl_supplement` (`src/lang.cyr`), whose
   nine routes are all here now; the private `_tokenbuf_reset`; and a new
   stream per file, for `tokenize_stream_reset`.

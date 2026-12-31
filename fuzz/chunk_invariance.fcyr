@@ -336,6 +336,8 @@ fn _ci_main() {
     if (_ci_one("tests/corpus/concept.asm", "nasm") != 0) { rc = 1; }
     if (_ci_one("tests/corpus/concept.mdx", "mdx") != 0) { rc = 1; }
     if (_ci_one("tests/corpus/concept.lean", "lean") != 0) { rc = 1; }
+    # 2.11.0: Blood.
+    if (_ci_one("tests/corpus/blood.blood", "blood") != 0) { rc = 1; }
     if (_ci_every("json", "{\"a\":\"x\\\"y\"}") != 0) { rc = 1; }
     if (_ci_every("toml", "k = \"a \\\\\\\" b\"\n") != 0) { rc = 1; }
     if (_ci_every("c", "c = '\\n'; d = '\\033'; e = '\\\\';") != 0) { rc = 1; }
@@ -539,6 +541,11 @@ fn _ci_main() {
     if (_ci_every("elixir", "#!/usr/bin/env elixir\n# c\nIO.puts 1\n") != 0) { rc = 1; }
     if (_ci_every("ocaml", "#!/usr/bin/env ocaml\nlet x = 'a' (* c *)\n") != 0) { rc = 1; }
     if (_ci_every("markdown", "t\n```rust\n#![no_std]\n```\n```rust\n#!/bin/x\n```\n") != 0) { rc = 1; }
+    # 2.11.0: Blood's raw names beside its raw strings, a pin, holes, a block
+    # string and suffixed numbers, each settled by a byte after it.
+    if (_ci_every("blood", "let r#fn = r#\"a\"b\"# + r\"c\\\"\n@#3fa9 @x $y ${z} r##\"q\"#\"##\n") != 0) { rc = 1; }
+    if (_ci_every("blood", "s = \"\"\"\n a \"b\" \\\"\n \"\"\"\nt = b\"x\" + \"\" // c\n") != 0) { rc = 1; }
+    if (_ci_every("blood", "p.0.1 + 1.2_f64 + 0xffu8 + 1..=2 + '\\u{1F600}' >>= 1e-3\n") != 0) { rc = 1; }
 
     return rc;
 }

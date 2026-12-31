@@ -14,7 +14,7 @@ the absolute values.
 
 Hardware on which the baseline below was captured: Linux x86_64,
 kernel 7.2.11-arch1-1, toolchain 6.7.18, host load 0.2 – 0.9 (the
-latency table is 2.10.0's, the sizes 2.10.2's; the tables under §History
+latency table is 2.10.0's, the sizes 2.11.0's; the tables under §History
 were captured on earlier kernels and toolchains, the 2.3.0 one on
 7.1.5-arch1-1). Local dev machine, not a controlled
 benchmark host — variance ~±10% between runs.
@@ -25,11 +25,18 @@ benchmark host — variance ~±10% between runs.
 
 | Artifact                    | Size (bytes) | Size (KB) | Notes                                         |
 |-----------------------------|-------------:|----------:|-----------------------------------------------|
-| `build/vyk` (CLI binary)    |    356,760 |   348.4 | Includes 49 compacted grammars (`src/grammar_blobs.cyr` 99,293 bytes) |
-| `build/vyk`, `CYRIUS_DCE=1` |    264,976 |   258.8 | Same tree, dead fns compacted out — **what releases ship**; `scripts/check-size.sh` reports it (a 300 KiB limit from 2.9.0 to 2.9.7; none since, ADR 0029) |
-| `dist/vyakarana.cyr`        |    517,858 |   505.7 | Single-file bundle for `cyrius deps` (10,104 lines by `wc -l`) |
+| `build/vyk` (CLI binary)    |    359,424 |   351.0 | Includes 50 compacted grammars (`src/grammar_blobs.cyr` 102,658 bytes) |
+| `build/vyk`, `CYRIUS_DCE=1` |    267,640 |   261.4 | Same tree, dead fns compacted out — **what releases ship**; `scripts/check-size.sh` reports it (a 300 KiB limit from 2.9.0 to 2.9.7; none since, ADR 0029) |
+| `dist/vyakarana.cyr`        |    521,461 |   509.2 | Single-file bundle for `cyrius deps` (10,114 lines by `wc -l`) |
 
-**Re-captured 2026-12-25 at `2.10.2`, 6.7.24 toolchain.** 2.10.1 →
+**Re-captured 2026-12-31 at `2.11.0`, 6.7.24 toolchain.** 2.10.2 →
+2.11.0: 356,760 → 359,424 (DCE 264,976 → 267,640; the bundle 517,858 →
+521,461), from blood and the longer word lists: `src/grammar_blobs.cyr`
+went 99,293 → 102,658. The scanner did not change; a short paired run
+against 2.10.2 (`-r 6 -d 40`, host load 11) has every row's median within
+2.3 %, so the latency table below stays as it was.
+
+**2026-12-25 at `2.10.2`, 6.7.24 toolchain.** 2.10.1 →
 2.10.2: 331,848 → 356,760 (DCE 244,208 → 264,976; the bundle 479,050 →
 517,858): 10,457 bytes of it are grammar text (88,836 → 99,293), the rest the
 lookup tables of the scanner and the loader's checks.

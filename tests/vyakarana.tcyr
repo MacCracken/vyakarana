@@ -1087,7 +1087,7 @@ fn _t_2102_engine_memory() {
     _t_2102_oom_on(1000);
     bootstrap_grammars();
     alloc_pop();
-    assert_eq(vec_len(_registry), 48, "one request refused while the bundled ones load: 48 of 49");
+    assert_eq(vec_len(_registry), 49, "one request refused while the bundled ones load: 49 of 50");
     _registry = 0;
     _t_2102_oom_on(0);
     registry_add(vec_get(nr, 0));
@@ -2960,6 +2960,87 @@ fn _t_2102_second_cjvm() {
     test_group("2.10.2 cpp: module and restrict name things");
     _t_2102_engine_is("cpp", "module->restrict = 1;", "i6 o2 i8 w1 o1 w1 n1 p1", "both are identifiers");
     _t_2102_engine_is("cpp", "export import std;", "k6 w1 k6 w1 i3 p1", "export and import are keywords");
+    return 0;
+}
+
+# ── 2.11.0 ──────────────────────────────────────────────────────────
+
+# The expected tokens are Blood's own lexer's (0.0.25), with an attribute, a
+# hole's name and a compound assignment one token each.
+fn _t_2110_blood() {
+    var v = vec_new();
+    vec_push(v, 0); vec_push(v, 0); vec_push(v, "2.11.0 blood");
+    vec_push(v, "blood"); vec_push(v, "@derive(Copy)\npriv struct P { x: i64 = 0 }");
+    vec_push(v, "i7 p1 i4 p1 k4 k6 i1 p1 i1 p1 i3 o1 n1 p1");
+    vec_push(v, "blood"); vec_push(v, "let r#fn = @#3fa9 $name ${x}");
+    vec_push(v, "k3 i4 o1 i6 i5 o1 p1 i1 p1");
+    vec_push(v, "blood"); vec_push(v, "r#\"a\"b\"# r\"c\\\" r##\"q\"#\"##");
+    vec_push(v, "s8 s5 s10");
+    vec_push(v, "blood"); vec_push(v, "b\"\\\"x\" c\"y\" \"z $a ${b}\"");
+    vec_push(v, "s6 s4 s11");
+    vec_push(v, "blood"); vec_push(v, "\"\"\"\n a \"b\"\n \"\"\" + \"\"");
+    vec_push(v, "s15 o1 s2");
+    vec_push(v, "blood"); vec_push(v, "1_000 0xffu8 0b1010 0o17 1.5e-3 1.2_f64 1u32 7f32");
+    vec_push(v, "n5 n6 n6 n4 n6 n7 n4 n4");
+    vec_push(v, "blood"); vec_push(v, "p.0.1 + 1..=2 ... a[..3]");
+    vec_push(v, "i1 p1 n1 p1 n1 o1 n1 o3 n1 o3 i1 p1 o2 n1 p1");
+    vec_push(v, "blood"); vec_push(v, "'x' '\\n' '\"' '\\u{1F600}'");
+    vec_push(v, "s3 s4 s3 s11");
+    vec_push(v, "blood"); vec_push(v, "a ?? b? && !c || d |= e >>= f");
+    vec_push(v, "i1 o2 i1 o1 o2 o1 i1 o2 i1 o2 i1 o3 i1");
+    vec_push(v, "blood"); vec_push(v, "while q.pop() is .Some(e) { }");
+    vec_push(v, "k5 i1 p1 i3 p1 p1 k2 p1 i4 p1 i1 p1 p1 p1");
+    vec_push(v, "blood"); vec_push(v, "/// doc\n// note\nx");
+    vec_push(v, "c7 c7 i1");
+    vec_push(v, "blood"); vec_push(v, "#!/usr/bin/env -S blood run\nnamespace a");
+    vec_push(v, "r27 k9 i1");
+    # A string nested in a hole ends the outer one (a documented limit), and
+    # its text gives no error token.
+    vec_push(v, "blood"); vec_push(v, "\"${xs.join(\"\\n\")}\"");
+    vec_push(v, "s12 o1 i1 s4");
+    _t_2102_rows(v);
+
+    _t_2102_second_each("blood", "k", "namespace fn struct enum trait impl type const let test extern service layer");
+    _t_2102_second_each("blood", "k", "pub priv mut move view shareable region needs fails where requires ensures");
+    _t_2102_second_each("blood", "k", "if else match is for in while loop recur break continue return try catch fail");
+    _t_2102_second_each("blood", "k", "defer errdefer assert provide scope fork race race_ok quote self Self true false");
+    _t_2102_second_each("blood", "i", "all as buf bundle copy default dyn from linear prop simd str u64 with_timeout _");
+    _t_2102_second_each("blood", "o", "+= -= *= /= %= &= |= ^= <<= >>= ..= => -> .. ...");
+    assert_streq(_t_path("src/main.blood"), "blood", ".blood -> blood");
+    assert_streq(_t_detect("#!/usr/bin/env -S blood run\n"), "blood", "a blood shebang");
+    assert_streq(_t_detect("#!/bin/bash\n"), "shell", "  ... beside bash");
+    return 0;
+}
+
+# The review of every word list against its language's current release:
+# what each gained, and the contextual words that stay names.
+fn _t_2110_lists() {
+    test_group("2.11.0 word lists: new words and operators");
+    _t_2102_second_each("haskell", "k", "qualified as hiding forall stock anyclass via");
+    _t_2102_second_each("haskell", "i", "family pattern role");
+    _t_2102_second_each("crystal", "k", "for alignof instance_alignof");
+    _t_2102_second_each("crystal", "i", "select with verbatim");
+    _t_2102_second_each("julia", "k", "public");
+    _t_2102_second_each("julia", "i", "outer");
+    _t_2102_second_each("powershell", "k", "dynamicparam DynamicParam static");
+    _t_2102_second_each("powershell", "i", "hidden clean");
+    _t_2102_second_each("ocaml", "k", "effect");
+    _t_2102_second_each("css", "k", "@font-palette-values @position-try @view-transition revert-layer");
+    _t_2102_second_each("scss", "k", "@font-palette-values @position-try @view-transition revert-layer");
+    _t_2102_second_each("python", "i", "lazy type");
+    _t_2102_second_each("javascript", "i", "using");
+    _t_2102_second_each("typescript", "i", "using");
+    _t_2102_second_each("protobuf", "i", "export local edition");
+    _t_2102_second_each("csharp", "i", "extension");
+    _t_2102_second_each("llvm_ir", "k", "allocalign allockind allocptr coro_elide_safe coro_only_destroy_when_complete denormal_fpenv");
+    _t_2102_second_each("llvm_ir", "k", "disable_sanitizer_instrumentation flatten fn_ret_thunk_extern hybrid_patchable nest nobuiltin");
+    _t_2102_second_each("llvm_ir", "k", "nocf_check nocreateundeforpoison nodivergencesource noext nofpclass noipa nomerge nooutline");
+    _t_2102_second_each("llvm_ir", "k", "noprofile nosanitize_bounds nosanitize_coverage null_pointer_is_valid optdebug optforfuzzing");
+    _t_2102_second_each("llvm_ir", "k", "optnone presplitcoroutine returns_twice safestack sanitize_address sanitize_alloc_token");
+    _t_2102_second_each("llvm_ir", "k", "sanitize_hwaddress sanitize_memory sanitize_memtag sanitize_numerical_stability sanitize_realtime");
+    _t_2102_second_each("llvm_ir", "k", "sanitize_realtime_blocking sanitize_thread sanitize_type shadowcallstack skipprofile");
+    _t_2102_second_each("llvm_ir", "k", "speculative_load_hardening vscale_range ptrtoaddr");
+    _t_2102_second_each("cpp", "o", "^^ ^ ^=");
     return 0;
 }
 
@@ -6605,7 +6686,7 @@ fn main() {
         ord5_gi = ord5_gi + 1;
     }
     assert_eq(ord5_bad, 0, "no grammar lists a prefix before a longer operator / punctuation entry");
-    assert_eq(vec_len(ord5_names), 49, "all 49 bundled grammars loaded (none rejected by 2.5.2 validation)");
+    assert_eq(vec_len(ord5_names), 50, "all 50 bundled grammars loaded (none rejected by 2.5.2 validation)");
 
     test_group("2.6.2 detection matches grammar declarations (ADR 0025)");
     # Every `extensions`, `filenames` and `shebangs` entry of every
@@ -7614,7 +7695,7 @@ fn main() {
     assert_streq(_t_path("docs/intro.mdx"), "mdx", ".mdx -> mdx");
     assert_streq(_t_path("Main.lean"), "lean", ".lean -> lean");
     assert_streq(_t_path("x.s"), "asm_x86_64", ".s is unchanged");
-    assert_eq(_grammar_blob_count(), 49, "49 grammars are bundled");
+    assert_eq(_grammar_blob_count(), 50, "50 grammars are bundled");
     assert_eq(has_grammar("nasm") + has_grammar("mdx") + has_grammar("lean"), 3, "  ... the three new ones registered");
     # compose_region options (2.9.9): only on compose_region rules.
     var ng9_g1 = "[grammar]\nname = \"x\"\n[[rules]]\nkind = \"string\"\nmatch = \"pair\"\nstart = \"<\"\nend = \">\"\nstart_inner = true\n";
@@ -8150,6 +8231,8 @@ fn main() {
     _t_2102_second_data();
     _t_2102_second_js();
     _t_2102_second_systems();
+    _t_2110_blood();
+    _t_2110_lists();
 
     return assert_summary();
 }

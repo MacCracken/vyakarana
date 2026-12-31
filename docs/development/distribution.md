@@ -20,14 +20,14 @@ trust models.
 The artifact downstream Cyrius projects pull via `cyrius deps`.
 
 - **Format:** one concatenated Cyrius source file containing
-  every `[lib] modules` entry from `cyrius.cyml`. At 2.10.2
-  this is `src/token.cyr` + `src/grammar_blobs.cyr` (the 49
+  every `[lib] modules` entry from `cyrius.cyml`. At 2.11.0
+  this is `src/token.cyr` + `src/grammar_blobs.cyr` (the 50
   grammars, inlined per ADR 0014 and compacted per ADR 0029) +
   `src/grammar.cyr` +
   `src/grammars/default_scanner.cyr` + `src/grammars/shell.cyr` +
   `src/tokenize.cyr` + `src/tokenize_doc.cyr` (2.9.11) +
   `src/detect.cyr` + `src/lsp.cyr`.
-  517,858 bytes (505.7 KB), 10,104 lines by `wc -l`. **`cyrius
+  521,461 bytes (509.2 KB), 10,114 lines by `wc -l`. **`cyrius
   distlib` misreports the same file as 10,067 lines** (6.7.15, still at 6.7.24) —
   its own counter is wrong, not the bundle; trust `wc -l` when
   checking drift by eye.
@@ -40,12 +40,12 @@ The artifact downstream Cyrius projects pull via `cyrius deps`.
   `distlib` fails loud (exit 1) on a missing `[lib] modules`
   entry instead of quietly concatenating what it can find. That
   is the workflow change worth internalizing: skipping the embed
-  step used to hand you a bundle with all 49 grammars silently
+  step used to hand you a bundle with all 50 grammars silently
   missing, and now it stops you. The same toolchain window also
   raised distlib's per-module read cap from 256 KB to 1 MB;
   `src/grammar_blobs.cyr` was 204,240 bytes then — 78% of the old
   cap — so that headroom was not theoretical. (Compacted since
-  2.9.0, ADR 0029, it was 78,755 then and is 99,293 at 2.10.2.)
+  2.9.0, ADR 0029, it was 78,755 then and is 102,658 at 2.11.0.)
 - **Committed:** yes. CI runs `cyrius distlib --check` before
   anything writes `dist/`, and fails the merge on drift in the bundle
   or its `.deps` sidecar; then `cyrius distlib`, which fails on a bundle
@@ -56,7 +56,7 @@ The artifact downstream Cyrius projects pull via `cyrius deps`.
   ```toml
   [deps.vyakarana]
   git     = "https://github.com/MacCracken/vyakarana.git"
-  tag     = "2.10.2"
+  tag     = "2.11.0"
   modules = ["dist/vyakarana.cyr"]
   ```
 
@@ -66,7 +66,7 @@ The artifact downstream Cyrius projects pull via `cyrius deps`.
   `lib/io.cyr`), and the `dist/vyakarana.deps` sidecar that
   `cyrius distlib` writes beside it names them for `cyrius deps`
   (CHANGELOG 2.4.3).
-- **Self-contained?** For grammar definitions yes (49 grammars
+- **Self-contained?** For grammar definitions yes (50 grammars
   inlined as Cyrius string literals; ADR 0014). For stdlib no —
   the consumer's `lib/` supplies those four modules.
 - **Pin compatibility:** the public API names + arg orders in
@@ -89,11 +89,11 @@ The artifact end-users and packagers download to get a runnable
 
 - **Format:** `.tar.gz` archive named
   `vyakarana-<VERSION>-<TARGET>.tar.gz` (e.g.
-  `vyakarana-2.10.2-x86_64-linux.tar.gz`). Contains:
+  `vyakarana-2.11.0-x86_64-linux.tar.gz`). Contains:
   - `vyk` — DCE'd binary built with `cyrius build` and
     `CYRIUS_DCE=1`; `scripts/check-size.sh` reports its size
     (ADR 0029).
-  - `grammars/` — all 49 `.cyml` source files, the readable copy
+  - `grammars/` — all 50 `.cyml` source files, the readable copy
     of what the binary embeds. `vyk` does not load grammars from
     disk: `vyk path/to/foo.cyml` tokenizes that file *as* CYML
     source, and an edited bundled grammar takes effect only after

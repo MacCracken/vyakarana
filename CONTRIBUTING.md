@@ -128,7 +128,7 @@ change touches a module named in `cyrius.cyml`'s `[lib]` block, run
 `sh scripts/embed-grammars.sh && cyrius distlib` and commit the
 regenerated bundle.
 
-At 2.10.2 green means 2910 test assertions and 8/8 fuzz
+At 2.11.0 green means 2983 test assertions and 8/8 fuzz
 harnesses. Run the gates yourself rather than trusting a doc that
 says "green" — 2.2.3 shipped with a test suite that did not
 compile, and nobody noticed because nobody re-ran it.

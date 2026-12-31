@@ -15,7 +15,8 @@
 #     f-string that reuses its own quote inside the braces (PEP 701,
 #     Python 3.12: `f'{','.join(x)}'`) ends at that inner quote.
 #   - Of the soft keywords `match` and `case` are keywords everywhere,
-#     also as names (`re.match`); `type` and `_` never are.
+#     also as names (`re.match`); `type`, `lazy` (3.15) and `_` never
+#     are: they are names more often.
 
 [grammar]
 name = "python"

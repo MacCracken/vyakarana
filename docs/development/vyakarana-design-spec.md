@@ -23,7 +23,7 @@ to color, inspect, or analyze source files.
 - A grammar format (Cyrius-native CYML) and a loader for it
 - A streaming tokenizer that reads source once and yields zero-copy
   `(kind, start, len)` spans
-- Bundled grammars for a starter set of eleven languages (§7; 49
+- Bundled grammars for a starter set of eleven languages (§7; 50
   bundled since 2.9.9)
 - A demo CLI (`vyk`) for inspecting grammar behavior
 
@@ -221,8 +221,8 @@ Starter set (ships in M3):
 - markdown
 
 Each grammar's test corpus is its `content/lexing_and_parsing/<lang>.*`
-sample from `vidya`. (As built: vidya's `lexing_and_parsing/` has samples for 12 of the 49
-grammars and cyml's two corpora come from elsewhere in vidya; the rest
+sample from `vidya`. (As built: vidya's `lexing_and_parsing/` has samples for 12 of the 50
+grammars and blood's and cyml's corpora come from elsewhere in vidya; the rest
 use hand-written `concept.<ext>` stand-ins — ADR 0006 — and
 `tests/corpus/` is a checked-in snapshot, ADR 0001.) A grammar passes when:
 
@@ -294,7 +294,7 @@ Two-way:
 
 - **vidya supplies corpus.** `content/lexing_and_parsing/*` is the
   canonical test corpus for every bundled grammar it has a sample
-  for (12 of 49, plus cyml from elsewhere in vidya; `concept.<ext>`
+  for (12 of 50, plus blood and cyml from elsewhere in vidya; `concept.<ext>`
   stand-ins cover the rest — ADR 0006).
 - **vyakarana renders vidya.** vidya's reference-library pages that
   show code samples can route through vyakarana for tokenization; a

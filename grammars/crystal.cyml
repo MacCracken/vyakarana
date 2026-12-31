@@ -10,7 +10,8 @@
 #   - `@` starts and continues an identifier (`@x`, `@@y`); `?` and `!`
 #     continue one (`empty?`, `push!`). A symbol `:foo` is `:` + ident.
 #   - Macro markers `{%`, `%}`, `{{` and `}}` are their single bytes.
-#   - `select` and `with` are identifiers: both are method names too.
+#   - `select`, `with` and `verbatim` are identifiers: each is a method or
+#     a parameter name too.
 #
 # Known limits — the scanner cannot tell these from operators, so a quote
 # or `#` in one opens a string or comment over the code after it:
@@ -106,6 +107,7 @@ words = [
     # Control flow
     "if", "unless", "else", "elsif", "end",
     "while", "until", "case", "when", "then", "do", "loop",
+    "for",      # in macros: `{% for x in xs %}`
     "begin", "rescue", "ensure", "raise", "return", "yield",
     "break", "next", "redo", "retry",
     # Boolean / nil
@@ -114,6 +116,7 @@ words = [
     # Type-introspection keywords
     "as", "as?", "is_a?", "nil?", "responds_to?",
     "typeof", "sizeof", "pointerof", "instance_sizeof", "offsetof",
+    "alignof", "instance_alignof",
     "uninitialized", "out", "of", "in", "asm",
 ]
 

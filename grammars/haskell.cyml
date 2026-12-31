@@ -13,6 +13,11 @@
 #     ones. Any other user-defined operator (`<&&>`, `.:`) comes out as
 #     its parts, all operators or `.`. Qualified names are ident `.` ident.
 #
+#   - `qualified`, `as`, `hiding`, `forall`, `stock`, `anyclass` and `via`
+#     are keywords, though Haskell reserves none of them everywhere: real
+#     code hardly names anything so. `family`, `pattern` and `role` are
+#     identifiers.
+#
 # Known limits:
 #   - Block comments nest in Haskell; here the first `-}` closes them.
 #   - A `--` that ends an operator (`|--`), and three or more dashes
@@ -107,9 +112,11 @@ kind = "keyword"
 match = "words"
 words = [
     # Module / declaration heads
-    "module", "import", "where",
+    "module", "import", "qualified", "as", "hiding", "where",
     "data", "type", "newtype", "class", "instance",
-    "deriving",
+    "deriving", "stock", "anyclass", "via",
+    # Types
+    "forall",
     # Definition / scope
     "let", "in",
     # Pattern matching / control flow

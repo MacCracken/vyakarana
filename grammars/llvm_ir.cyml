@@ -11,8 +11,10 @@
 # tests/corpus/concept.ll — vidya ships no LLVM-IR sample.
 #
 # Known limits:
-#   - The keywords are the words LLVM's own and rustc's output uses most,
-#     not every word LLVM reserves; a missing one is an identifier.
+#   - The keywords are every instruction and attribute of LLVM 23.1 and
+#     the other words LLVM's own and rustc's output uses most, not every
+#     word LLVM reserves; a missing one (`argmem`, `win64cc`) is an
+#     identifier.
 #   - A basic block named like a keyword (`cleanup:`) is a keyword at its
 #     label.
 #   - Metadata field names (`line:`, `scope:`) are identifiers.
@@ -131,6 +133,20 @@ words = [
     "ssp", "sspreq", "sspstrong", "nosync", "nocallback",
     "mustprogress", "nonlazybind", "memory",
     "strictfp",
+    "allocalign", "allockind", "allocptr", "coro_elide_safe",
+    "coro_only_destroy_when_complete", "denormal_fpenv",
+    "disable_sanitizer_instrumentation", "flatten",
+    "fn_ret_thunk_extern", "hybrid_patchable", "nest", "nobuiltin",
+    "nocf_check", "nocreateundeforpoison", "nodivergencesource", "noext",
+    "nofpclass", "noipa", "nomerge", "nooutline", "noprofile",
+    "nosanitize_bounds", "nosanitize_coverage", "null_pointer_is_valid",
+    "optdebug", "optforfuzzing", "optnone", "presplitcoroutine",
+    "returns_twice", "safestack", "sanitize_address",
+    "sanitize_alloc_token", "sanitize_hwaddress", "sanitize_memory",
+    "sanitize_memtag", "sanitize_numerical_stability",
+    "sanitize_realtime", "sanitize_realtime_blocking", "sanitize_thread",
+    "sanitize_type", "shadowcallstack", "skipprofile",
+    "speculative_load_hardening", "vscale_range",
     # Types (frequent enough to keyword)
     "void", "ptr", "label", "token", "metadata",
     "i1", "i8", "i16", "i32", "i64", "i128",
@@ -161,7 +177,7 @@ words = [
     # Instructions — casts
     "trunc", "zext", "sext",
     "fptrunc", "fpext", "fptoui", "fptosi", "uitofp", "sitofp",
-    "ptrtoint", "inttoptr", "bitcast", "addrspacecast",
+    "ptrtoint", "ptrtoaddr", "inttoptr", "bitcast", "addrspacecast",
     # Instructions — other
     "icmp", "fcmp", "phi", "select", "freeze",
     "call", "tail", "musttail", "notail",

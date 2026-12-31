@@ -376,6 +376,7 @@ fn _rt_main() {
     f = f + _rt_shape("python", "f = \"\"\"\n<<EOF\n\"\"\"\ng = r\"\"\"x\\\"\"\"\n# c\n");
     f = f + _rt_shape("lean", "#eval 1\ndef h' := s!\"v{x}\" -- c\n#check h\n");
     f = f + _rt_shape("nasm", "%define X 1\nmov rax, %1 ; c\n  %if X\ndb 10h\n");
+    f = f + _rt_shape("blood", "let r#fn = r#\"a\"b\"# + p.0.1 + 0xffu8 // c\n@#3f\n");
     f = f + _rt_shape("mdx", "import A from 'a'\n\n# T {x}\nexport const y = 1\n");
     f = f + _rt_shape("csharp", "var a = @\"C:\\d\\\"; var b = $\"{x}\";\n");
     f = f + _rt_shape("ruby", "a = <<~EOS\n  b # c\n  EOS\nd = 1\n");
@@ -439,6 +440,7 @@ fn _rt_main() {
     f = f + _rt_file("tests/corpus/concept.asm", "nasm");
     f = f + _rt_file("tests/corpus/concept.mdx", "mdx");
     f = f + _rt_file("tests/corpus/concept.lean", "lean");
+    f = f + _rt_file("tests/corpus/blood.blood", "blood");
     return f;
 }
 

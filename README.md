@@ -94,7 +94,7 @@ also refreshes an existing `lib/`; older pins did not).
 ```sh
 vyk --version              # prints `vyk <version>`
 vyk --list-kinds           # print the ten token kinds
-vyk --list-languages       # list loaded grammars (49 bundled)
+vyk --list-languages       # list loaded grammars (50 bundled)
 vyk file.rs                # NDJSON tokens for any bundled grammar
 vyk --language=shell setup # explicit grammar override (extensionless)
 cat x.py | vyk --language=python -   # `-` reads standard input
@@ -147,6 +147,11 @@ was removed in 2.0.0 (ADR 0017).
 ---
 
 ## Status
+
+**2.11.0** (2026-12-31) — a grammar for **Blood** (`.blood`), the 50th, and
+a review of every word list against its language's current release: haskell,
+crystal, julia, ocaml, powershell, css, scss, llvm_ir and cpp gain words or
+operators. 2983 tests.
 
 **2.10.2** (2026-12-25) — an audit of the whole tree, and its repairs. An
 apostrophe in ordinary text (`<p>it's</p>`, `name: It's`) no longer opens

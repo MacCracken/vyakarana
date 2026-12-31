@@ -13,8 +13,8 @@
 #
 # Contextual words are keywords when real C# uses them as one more often
 # than as a name: `get`, `set`, `init`, `and`, `or`, `not`, `notnull`.
-# `file`, `required`, `value`, `field`, `add`, `remove` and `scoped` are
-# identifiers. `record` and the query words (`from`, `group` …) are
+# `file`, `required`, `value`, `field`, `extension`, `add`, `remove` and
+# `scoped` are identifiers. `record` and the query words (`from`, `group` …) are
 # keywords although they name things too: a declaration or a query leads
 # with them.
 #
