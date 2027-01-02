@@ -1087,7 +1087,7 @@ fn _t_2102_engine_memory() {
     _t_2102_oom_on(1000);
     bootstrap_grammars();
     alloc_pop();
-    assert_eq(vec_len(_registry), 49, "one request refused while the bundled ones load: 49 of 50");
+    assert_eq(vec_len(_registry), 51, "one request refused while the bundled ones load: 51 of 52");
     _registry = 0;
     _t_2102_oom_on(0);
     registry_add(vec_get(nr, 0));
@@ -3041,6 +3041,92 @@ fn _t_2110_lists() {
     _t_2102_second_each("llvm_ir", "k", "sanitize_realtime_blocking sanitize_thread sanitize_type shadowcallstack skipprofile");
     _t_2102_second_each("llvm_ir", "k", "speculative_load_hardening vscale_range ptrtoaddr");
     _t_2102_second_each("cpp", "o", "^^ ^ ^=");
+    return 0;
+}
+
+# ── 2.12.0 ──────────────────────────────────────────────────────────
+
+# The expected tokens are those of the Rattle compiler's own lexer
+# (rattle/compiler/syntax/src/scan.rt), but that a lifetime is `'` and a name,
+# `$x` one name, and `t.0.1` two field reads. AnTT text, between a clause's
+# braces, splits its names at symbols.
+fn _t_2120_rattle() {
+    var v = vec_new();
+    vec_push(v, 0); vec_push(v, 0); vec_push(v, "2.12.0 rattle");
+    vec_push(v, "rattle"); vec_push(v, "#![total]\npub safe fn f(&self, n: u8) -> &'a T");
+    vec_push(v, "o1 o1 p1 i5 p1 k3 k4 k2 i1 p1 o1 k4 p1 i1 p1 i2 p1 o2 o1 o1 i1 i1");
+    vec_push(v, "rattle"); vec_push(v, "requires { n < 9 } ensures io { \xe2\x8a\xa4 }");
+    vec_push(v, "k8 p1 i1 o1 n1 p1 k7 i2 p1 i3 p1");
+    vec_push(v, "rattle"); vec_push(v, "ghost S = { \xce\xbb a. (a.0.1, 1) };");
+    vec_push(v, "k5 i1 o1 p1 k2 i1 p1 p1 i1 p1 n1 p1 n1 p1 n1 p1 p1 p1");
+    # AnTT's comments hide their quotes; `--x` and `{-1}` are code.
+    vec_push(v, "rattle"); vec_push(v, "{ -- it's \"x\n a {- \"b -} c }");
+    vec_push(v, "p1 c10 i1 c8 i1 p1");
+    vec_push(v, "rattle"); vec_push(v, "a = --x; {-1} a--b //-- c\n---\n");
+    vec_push(v, "i1 o1 o1 o1 i1 p1 p1 o1 n1 p1 i1 o1 o1 i1 c6 c3");
+    vec_push(v, "rattle"); vec_push(v, "r#type r#fn.x $x $(r#\"$\"#)*");
+    vec_push(v, "i6 i4 p1 i1 i2 o1 p1 s6 p1 o1");
+    vec_push(v, "rattle"); vec_push(v, "r#\"a\"b\"# r\"c\\\" br##\"q\"#\"## cr\"z\" b\"\\\"\" c\"y\"");
+    vec_push(v, "s8 s5 s11 s5 s5 s4");
+    vec_push(v, "rattle"); vec_push(v, "b'x' b'\\'' b'\"' 'y' '\\u{1F600}' 'a 'static '_ b'a");
+    vec_push(v, "s4 s5 s4 s3 s11 o1 i1 o1 k6 o1 i1 i1 o1 i1");
+    vec_push(v, "rattle"); vec_push(v, "0xffu8 1_000_u64 1.5e-3f32 1. 1..2 1.max 0b1010 0o17 6e23");
+    vec_push(v, "n6 n9 n9 n2 n1 o2 n1 n1 p1 i3 n6 n4 n4");
+    vec_push(v, "rattle"); vec_push(v, "t.0.1 x[..=3] f(...) a <<= b >> c => d::e");
+    vec_push(v, "i1 p1 n1 p1 n1 i1 p1 o3 n1 p1 i1 p1 o3 p1 i1 o3 i1 o2 i1 o2 i1 o2 i1");
+    vec_push(v, "rattle"); vec_push(v, "/* it's \"a */ /// doc\n//! doc\nx");
+    vec_push(v, "c13 c7 c7 i1");
+    # A prime is a name and `'` (a documented limit), and no string.
+    vec_push(v, "rattle"); vec_push(v, "(\xce\xbb c c' d. f c' d)");
+    vec_push(v, "p1 k2 i1 i1 o1 i1 p1 i1 i1 o1 i1 p1");
+    _t_2102_rows(v);
+
+    _t_2102_second_each("rattle", "k", "fn let const static struct enum trait impl type mod use extern crate pub mut ref move dyn");
+    _t_2102_second_each("rattle", "k", "unsafe safe async final pin if else match for in while loop do break continue return await as where");
+    _t_2102_second_each("rattle", "k", "requires ensures ghost always canceled panics_only_if spec total_if level logic");
+    _t_2102_second_each("rattle", "k", "self Self super true false elim record Type \xce\xbb");
+    _t_2102_second_each("rattle", "i", "from raw default finally union open prove macro_rules result data u8 str _ \xe2\x89\xa1");
+    _t_2102_second_each("rattle", "i", "abstract become box gen macro override priv try typeof unsized virtual yield");
+    _t_2102_second_each("rattle", "o", "+= -= *= /= %= &= |= ^= <<= >>= ..= => -> .. ... :: && || == != <= >= ~ @ # ? `");
+    assert_streq(_t_path("src/lib.rt"), "rattle", ".rt -> rattle");
+    assert_streq(_t_path("src/lib.rs"), "rust", "  ... beside .rs");
+    return 0;
+}
+
+# The expected tokens are those of AnTT's own lexer
+# (antt/crates/antt-elab/src/token.rs), with a dotted name cut at its dots.
+fn _t_2120_antt() {
+    var v = vec_new();
+    vec_push(v, 0); vec_push(v, 0); vec_push(v, "2.12.0 antt");
+    vec_push(v, "antt"); vec_push(v, "from std.Nat use zero-add, c', ◌+◌ as plus");
+    vec_push(v, "k4 i3 p1 i3 k3 i8 p1 i2 p1 i7 k2 i4");
+    # A sign is one only where it stands alone.
+    vec_push(v, "antt"); vec_push(v, "f : A → B × C = x=y [i [ i | j ] a] :: +_x");
+    vec_push(v, "i1 o1 i1 o3 i1 o2 i1 o1 i3 i2 p1 i1 o1 i1 p1 i2 i2 i3");
+    vec_push(v, "antt"); vec_push(v, "a ≡ b + c ≤ d ∷ [] ∙ ≡⟨ p ⟩ ◌≡◌ ⊤ _ ?g");
+    vec_push(v, "i1 o3 i1 o1 i1 o3 i1 o3 p2 o3 i6 i1 i3 i9 i3 i1 i2");
+    vec_push(v, "antt"); vec_push(v, "λ x. p.0.1 (r.snd) {A = ℕ} .. T@1");
+    vec_push(v, "k2 i1 p1 i1 p1 n1 p1 n1 p1 i1 p1 i3 p1 p1 i1 o1 i3 p1 o2 i1 o1 n1");
+    vec_push(v, "antt"); vec_push(v, "-- it's \"x\na--b {- \"q\n -}c (--d\n)--");
+    vec_push(v, "c10 i4 c9 i1 p1 c3 p1 c2");
+    vec_push(v, "antt"); vec_push(v, "\"a \\\" -- {- b\" b'\"' b'\\\"' b' b'a' b'' \"\"");
+    vec_push(v, "s14 s4 s5 i2 i4 i3 s2");
+    vec_push(v, "antt"); vec_push(v, "1_000 0xff_0A 0b10_01 0o17 1.5");
+    vec_push(v, "n5 n7 n7 n4 n1 p1 n1");
+    # Documented limits: a name that starts with a digit, and a bracket joined
+    # to the name beside it.
+    vec_push(v, "antt"); vec_push(v, "0≡m·0 ⦃m : M⦄ «in»");
+    vec_push(v, "n1 i7 i4 o1 i4 i6");
+    _t_2102_rows(v);
+
+    _t_2102_second_each("antt", "k", "data record where abbrev axiom unfoldable instance deriving mutual ruleset infix infixl infixr");
+    _t_2102_second_each("antt", "k", "module mod use from as open pub package let in do elim unfold unfolding λ Type 𝕀 𝔽 coe fcoe tcoe hcom com");
+    _t_2102_second_each("antt", "i", "pattern instances syntax rw simp omega if then else by with ℕ ⊥ ⊤ _ let' data-x Type₁ <- -> => !=x");
+    _t_2102_second_each("antt", "o", ": = | → × ↦ ≡ ≢ ≔ == != ≤ ≤± < ≥ ≺ ⊑ ⊆ ∈ + - * / % ^ · ++ +++ ∷ // & && &&& || ||| ~~~ ! ¬ #");
+    _t_2102_second_each("antt", "o", "← ↔ ⇛ >>= ⨾ ⨟ ∙ ⊎ ⊔ ⊕ ⊖ ⊗ ∗ -∗ ⊢ ⋆ ✕ ∣ ∥ ▸ .. @");
+    _t_2102_second_each("antt", "p", "[ ] [] ( ) { } ; , .");
+    assert_streq(_t_path("specs/Lib.antt"), "antt", ".antt -> antt");
+    assert_streq(_t_path("fixtures/Loops.core.antt"), "antt", "  ... and a listing");
     return 0;
 }
 
@@ -6686,7 +6772,7 @@ fn main() {
         ord5_gi = ord5_gi + 1;
     }
     assert_eq(ord5_bad, 0, "no grammar lists a prefix before a longer operator / punctuation entry");
-    assert_eq(vec_len(ord5_names), 50, "all 50 bundled grammars loaded (none rejected by 2.5.2 validation)");
+    assert_eq(vec_len(ord5_names), 52, "all 52 bundled grammars loaded (none rejected by 2.5.2 validation)");
 
     test_group("2.6.2 detection matches grammar declarations (ADR 0025)");
     # Every `extensions`, `filenames` and `shebangs` entry of every
@@ -7695,7 +7781,7 @@ fn main() {
     assert_streq(_t_path("docs/intro.mdx"), "mdx", ".mdx -> mdx");
     assert_streq(_t_path("Main.lean"), "lean", ".lean -> lean");
     assert_streq(_t_path("x.s"), "asm_x86_64", ".s is unchanged");
-    assert_eq(_grammar_blob_count(), 50, "50 grammars are bundled");
+    assert_eq(_grammar_blob_count(), 52, "52 grammars are bundled");
     assert_eq(has_grammar("nasm") + has_grammar("mdx") + has_grammar("lean"), 3, "  ... the three new ones registered");
     # compose_region options (2.9.9): only on compose_region rules.
     var ng9_g1 = "[grammar]\nname = \"x\"\n[[rules]]\nkind = \"string\"\nmatch = \"pair\"\nstart = \"<\"\nend = \">\"\nstart_inner = true\n";
@@ -8233,6 +8319,8 @@ fn main() {
     _t_2102_second_systems();
     _t_2110_blood();
     _t_2110_lists();
+    _t_2120_rattle();
+    _t_2120_antt();
 
     return assert_summary();
 }

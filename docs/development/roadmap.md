@@ -64,6 +64,7 @@ Each adds a key or a rule type, so each needs an ADR.
 | PowerShell `$i--`, `$i-1` | one token a use; nothing runs on | A second identifier shape chosen by its first byte: `ident_sigil`, `ident_sigil_cont` |
 | Elixir sigils, ruby and crystal percent literals | elixir not counted; 12 literals in 205 ruby files | No scanner change: pair rules by letter and bracket, about 10 KB of grammar for elixir; or one key that lists the brackets |
 | PHP's HTML outside `<?php … ?>` | not counted | A `compose_region`, or php inside html |
+| Unicode brackets join the name beside them: `⦃m` and `«in»` in antt and rattle, `⟨fun` in lean | 178,980 of 182,952 `⦃` and `⦄` in 110 MB of AnTT (2.12.0); boundaries only, nothing runs on | A key that lists the characters no identifier holds: `ident_stop = ["⦃", "⦄", "«", "»"]` |
 | Hex floats `0x1.8p3` | 13 literals in 600 Go files | One more number flag |
 
 ---
@@ -84,7 +85,7 @@ Each adds a key or a rule type, so each needs an ADR.
 |---|---|
 | A grammar needs a distinction the ten kinds cannot express | Defer adding a kind; check whether a theme can distinguish by token text first |
 | Consumers want parsing, not tokens | Point them at a parser library; vyakarana stops at tokens |
-| Streaming complexity keeps concentrating in the drain (holds, watches, groups, the marker window) | Every drain decision reads scanner-reported state (ADR 0028); every drain change is gated by `fuzz/chunk_invariance.fcyr` (all 53 corpora at 8 chunk sizes and two-feed splits every 37 bytes, 102 shapes at every offset, on new streams and on one reset between them) and `fuzz/consumer_grammar.fcyr` (generated grammars), and swept by `stream-sweep.sh`'s every-offset split of every corpus at each audit |
+| Streaming complexity keeps concentrating in the drain (holds, watches, groups, the marker window) | Every drain decision reads scanner-reported state (ADR 0028); every drain change is gated by `fuzz/chunk_invariance.fcyr` (all 55 corpora at 8 chunk sizes and two-feed splits every 37 bytes, 108 shapes at every offset, on new streams and on one reset between them) and `fuzz/consumer_grammar.fcyr` (generated grammars), and swept by `stream-sweep.sh`'s every-offset split of every corpus at each audit |
 | Gates that pass on inputs too narrow to fail — the recurring theme of the 2.3.4, 2.5.2, 2.6.x, 2.9.x, 2.9.12 and 2.10.2 audits | Every new gate is shown to fail against the previous release before it ships, and against deliberately broken code |
 | A change that reads a construct further than before — to the end of the input — swallows real documents without an error token (2.9.10's fences, the 2.9.12 audit) | `scripts/audit/ab-sweep.sh` over real files before it ships, read by largest token, not only by error count |
 | Public API added in patches (2.9.8, 2.9.11, 2.10.1) | Additive only, each behind an ADR; a contract break is 3.0.0 |

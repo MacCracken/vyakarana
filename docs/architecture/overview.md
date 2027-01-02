@@ -67,7 +67,7 @@ path can never silently drift away from the M1 reference.
 
 ## File-by-file
 
-- **`grammars/*.cyml`** — 50 grammar files (see "Bundled
+- **`grammars/*.cyml`** — 52 grammar files (see "Bundled
   grammars" below). Each is a `[grammar]` header (name, plus the
   `extensions` / `filenames` / `shebangs` that detection routes
   on — [ADR 0025](../adr/0025-detection-declared-by-grammars.md)),
@@ -191,7 +191,7 @@ user's explicit ACK.
 
 ## Bundled grammars
 
-The grammars that ship in the 2.x bundle — the 50 that
+The grammars that ship in the 2.x bundle — the 52 that
 `vyk --list-languages` prints. Token counts are not tabled: they
 move whenever a grammar or a stand-in changes.
 `vyk --language=<grammar> <corpus> | wc -l` gives the current
@@ -249,6 +249,8 @@ tokens and exact coverage.
 | mdx         | stand-in `concept.mdx` | Added in 2.9.9. ADR 0006 stand-in. markdown plus JavaScript: `import` / `export` at a line start run as javascript to the next blank line (`compose_region` with `start_after` / `start_inner`, ADR 0019), `{…}` is javascript (`compose`; a nested `}` ends it early). JSX tags tokenize as markdown's operators and identifiers. 18 real `.mdx` files (mdx-js/mdx docs): 0 error tokens. |
 | lean        | stand-in `concept.lean` | Added in 2.9.9. ADR 0006 stand-in. `--` and `/- … -/` comments (nested ones close at the first `-/`); `s!"…"` / `m!"…"` interpolated and `r"…"` / `r#"…"#` raw strings; `'`, `!`, `?` continue identifiers, `«…»` is one; `#eval` / `#check` in the first column are `preprocessor` lines (2.10.2); Unicode operators (`→`, `∀`) are identifiers, as in julia. 60 real lean4 sources: 0 error tokens. |
 | blood       | vidya `systems/syscalls_and_abi/blood.blood` → `blood.blood` | Added in 2.11.0. [anomalyco/blood](https://github.com/anomalyco/blood) at 0.0.25, the version vidya pins; not the unrelated jkindrix/blood, which shares `.blood`. `@` and `$` start an identifier and `#` continues one, so `@derive`, `@#3fa9`, `$name` and `r#test` are one ident each; `r#"…"#` raw strings are an inline heredoc rule (ADR 0030). Contextual words are keywords by their use in Blood's own code. A quote inside a `${…}` hole ends the string (ADR 0003). 1,739 files of its repository: 0 error tokens. |
+| rattle      | stand-in `concept.rt` | Added in 2.12.0. ADR 0006 stand-in. [anthropics/rattle](https://github.com/anthropics/rattle) and its continuation [rattle-foundation/rattle](https://github.com/rattle-foundation/rattle), whose lexers take the same tokens. Rust's shapes, plus the AnTT text of contract clauses in the same flat grammar: `--` and `{- … -}` comments, `λ` a keyword, `≡` / `×` / `→` identifiers as in lean. `#` continues an identifier, so `r#type` is one; `$` starts one only before a name; `t.0.1` is two field reads. Contextual words are keywords by their use in Rattle code outside the compiler. AnTT names split at symbols (`this-call`, `c'`). 9,792 files of the two repositories: 0 error tokens. |
+| antt        | stand-in `concept.antt` | Added in 2.12.0. ADR 0006 stand-in. AnTT, the proof language in the two Rattle repositories. Word-based: nearly every printable ASCII byte is in `ident_start`, so `zero-add`, `c'` and `x=y` are one ident, and a sign is an operator only alone, by a `words` rule of kind `operator` (another, of kind `punctuation`, has `[`, `]` and `[]`). Common library symbols (`≡`, `+`, `∙`) are in that rule; others are idents. `--` and `{- … -}` comments; no fractions, so `p.0.1` is two projections. `⦃` / `⦄` / `«` / `»` join the name beside them, as `⟨` does in lean. 40,547 files of the two repositories: 0 error tokens (one over the 1 MiB cap aside). |
 | openqasm    | vidya `openqasm.qasm` | Added in 2.3.5. **Not** an ADR 0006 stand-in — vidya ships this sample and renders it through vyakarana, and it was the one vidya sample `vyk` could not tokenize (exit 4) until now; the 2.3.4 audit surfaced the gap. Keyword set spans OpenQASM 2.0 and 3.x. Standard-library gate names (`h`, `cx`, `rz`) stay `ident` per ADR 0004 — they come from `qelib1.inc` and are redefinable via `gate`. Hardware qubits (`$0`) are one ident, `#` an operator (2.10.2). `->` for `measure`. Floats (`2.0`) are one number since 2.7.0 (ADR 0026). |
 
 ---

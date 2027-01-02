@@ -104,7 +104,7 @@ done
 # src/tokenize.cyr). Assert presence rather than exact order so that
 # adding a new grammar is a one-line change here.
 llist=$("$BIN" --list-languages)
-for lang in shell toml json cyrius rust yaml markdown c typescript javascript python go zig asm_x86_64 asm_aarch64 java kotlin cpp csharp php ruby lua swift elixir ocaml haskell sql graphql protobuf html xml css scss dockerfile makefile ini cyml llvm_ir powershell crystal julia vue svelte nix terraform openqasm nasm mdx lean blood; do
+for lang in shell toml json cyrius rust yaml markdown c typescript javascript python go zig asm_x86_64 asm_aarch64 java kotlin cpp csharp php ruby lua swift elixir ocaml haskell sql graphql protobuf html xml css scss dockerfile makefile ini cyml llvm_ir powershell crystal julia vue svelte nix terraform openqasm nasm mdx lean blood rattle antt; do
     printf '%s\n' "$llist" | grep -q "^$lang\$" \
         || fail "--list-languages missing '$lang': '$llist'"
 done
@@ -451,6 +451,8 @@ nasm:tests/corpus/concept.asm
 mdx:tests/corpus/concept.mdx
 lean:tests/corpus/concept.lean
 blood:tests/corpus/blood.blood
+rattle:tests/corpus/concept.rt
+antt:tests/corpus/concept.antt
 shell:tests/corpus/shell_modules.sh
 "
 

@@ -17,7 +17,7 @@ source code).
 ## What you depend on
 
 vyakarana ships a single concatenated distfile,
-`dist/vyakarana.cyr`, that bundles the public API **and the 50
+`dist/vyakarana.cyr`, that bundles the public API **and the 52
 grammars themselves** (inlined as Cyrius string literals — see
 [ADR 0014](../adr/0014-embedded-grammar-blobs.md)). Add to your
 project's `cyrius.cyml`:
@@ -25,7 +25,7 @@ project's `cyrius.cyml`:
 ```toml
 [deps.vyakarana]
 git     = "https://github.com/MacCracken/vyakarana.git"
-tag     = "2.11.0"
+tag     = "2.12.0"
 modules = ["dist/vyakarana.cyr"]
 ```
 
@@ -163,7 +163,7 @@ Register yours first, then bootstrap:
 
 ```cyrius
 registry_add(grammar_load("/home/u/.config/app/grammars/rust.cyml"));
-bootstrap_grammars();      # appends the bundled 50; yours is found first
+bootstrap_grammars();      # appends the bundled 52; yours is found first
 ```
 
 Four properties make that work, and are a contract since 2.10.1
@@ -411,7 +411,7 @@ wants to pre-load the registry at startup (e.g., to validate
 that `--language=foo` will work later), call:
 
 ```cyrius
-bootstrap_grammars();        # loads all 50 bundled grammars
+bootstrap_grammars();        # loads all 52 bundled grammars
 ```
 
 Then `has_grammar("foo")` and `list_languages_into(vec)` give

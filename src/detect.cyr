@@ -79,6 +79,7 @@ fn _detect_short(path, n) {
         if (memeq(path + n - 3, ".hs", 3) == 1) { return "haskell"; }
         if (memeq(path + n - 3, ".ll", 3) == 1) { return "llvm_ir"; }
         if (memeq(path + n - 3, ".rs", 3) == 1) { return "rust"; }
+        if (memeq(path + n - 3, ".rt", 3) == 1) { return "rattle"; }
         if (memeq(path + n - 3, ".md", 3) == 1) { return "markdown"; }
         if (memeq(path + n - 3, ".ts", 3) == 1) { return "typescript"; }
         if (memeq(path + n - 3, ".js", 3) == 1) { return "javascript"; }
@@ -168,6 +169,7 @@ fn _detect_5plus(path, n) {
         if (memeq(path + n - 5, ".fcyr", 5) == 1) { return "cyrius"; }
         if (memeq(path + n - 5, ".nasm", 5) == 1) { return "nasm"; }
         if (memeq(path + n - 5, ".lean", 5) == 1) { return "lean"; }
+        if (memeq(path + n - 5, ".antt", 5) == 1) { return "antt"; }
         if (memeq(path + n - 5, ".scss", 5) == 1) { return "scss"; }
         if (memeq(path + n - 5, ".sass", 5) == 1) { return "scss"; }
         if (memeq(path + n - 5, ".conf", 5) == 1) { return "ini"; }

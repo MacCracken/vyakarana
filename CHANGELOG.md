@@ -4,6 +4,55 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.12.0] — 2027-01-02
+
+**Rattle and AnTT, the 51st and 52nd grammars:** a verified, Rust-like language,
+and the proof language that its contracts are written in. No other language's
+tokens change, but for a markdown fence tagged `rattle` or `antt`, which was one
+string and is read as that language. No token kind, `Token` layout or public
+function changes. The Cyrius pin stays at 6.7.24.
+
+Gates: 3060/3060 tests; fuzz 8/8; smoke OK; lint+fmt exit 0; `cyrius distlib
+--check` clean. The shipped DCE build of `vyk` 267,640 → 275,152 bytes (3,952 of
+them padding), the default build 359,424 → 362,840; `dist/vyakarana.cyr`
+521,461 → 526,298. The audit sweeps are clean: 1,500 `.rt` and 1,500 `.antt`
+files covered, 1,797 streaming runs over 599 of them and 174 over the fixed set,
+47,900 mutants, 0 failures. `scripts/audit/ab-sweep.sh` over 2,245 real files,
+2.11.0 → 2.12.0: 121 differ, the 60 `.rt` and 60 `.antt` files, which had no
+grammar, and one markdown file with a `rattle` fence.
+
+### Added
+
+- **rattle** — [Rattle](https://github.com/anthropics/rattle), the verified,
+  Rust-like language, as its compiler's lexer reads it; the
+  [continuation](https://github.com/rattle-foundation/rattle) of that
+  repository takes the same tokens. Contract clauses (`requires`, `ensures`,
+  `ghost`, `total_if` …) are keywords, and the AnTT text between a clause's
+  braces is read by the same grammar: its `--` and `{- … -}` comments, `λ`,
+  `elim` and `record`, with symbols such as `≡` and `×` as identifiers. A raw
+  name (`r#type`) is one identifier, `t.0.1` two field reads. A word that is a
+  keyword in one place only is one here when Rattle code outside the compiler
+  uses it as such more often than as a name (the grammar's header lists them).
+  Checked token by token against a port of that lexer over the 9,792 `.rt`
+  files of the two repositories: no error token, and 9 files with a token
+  boundary of their own: 5 that the compiler's tests expect it to refuse, 2
+  with a name glued to a `⦃`, one nested comment, and one projection after a
+  name that ends in `-1`.
+- **antt** — AnTT, as its own lexer reads it. A name is any run of characters
+  but blanks and a few brackets, so `zero-add`, `c'`, `◌+◌` and `x=y` are one
+  identifier each, and a sign (`:`, `=`, `→`) is an operator only where it
+  stands alone: the first grammar with a `words` rule of another kind than
+  keyword. Library symbols such as `≡` and `+`, which are names to AnTT, are
+  operators too where they are common. Checked against a port of that lexer over
+  8,446 files: 2 differ, each at a nested comment; `⦃` and `⦄` join the name
+  beside them, a name that starts with a digit splits after it, and a byte
+  literal (`b'a'`) is an identifier, by design. All 40,547 `.antt` files of the
+  two repositories give no error token, but for one that is over `vyk`'s 1 MiB
+  (in both) and is not read.
+- `.rt` routes to rattle and `.antt` to antt. Neither has a shebang: a `.rt`
+  file may not start with one.
+- Corpora: `tests/corpus/concept.rt` and `concept.antt`, stand-ins (ADR 0006).
+
 ## [2.11.0] — 2026-12-31
 
 **Blood, the 50th grammar, and a review of every word list against its

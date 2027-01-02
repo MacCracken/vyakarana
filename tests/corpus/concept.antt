@@ -1,0 +1,107 @@
+-- vyakarana stand-in — not from vidya. See docs/adr/0006.
+--
+-- Spans that lie end to end. A tokenizer's spans cover a text if the first
+-- starts at 0, each starts where the one before it ends, and the last ends at
+-- the text's length. Nothing here is checked: it has every form that the
+-- grammar reads, and says "what a span is" in them.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌
+from std.List use List, length, map, nil, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌, ◌∎, ◌≡⟨◌⟩◌
+from std.Option use Option, none, some, get_or as or-else
+use std.Nat.Order as Order
+use package.lib.Concept.{Kinds, Lemmas}
+pub mod Kinds
+mod Lemmas
+
+infixl 60 ◌⊕◌
+infixr 70 ◌▸◌
+
+{- A block comment, over two lines. Its quotes are
+   no texts: it's "open -}
+
+-- A kind is one of ten, as in vyakarana.
+data pub Kind : Type 0 where
+  word number text comment : Kind
+  sign : (code : ℕ) → Kind
+  deriving Eq
+
+pub record Span : Type 0 where
+  pub start : ℕ
+  pub len : ℕ
+  pub kind : Kind
+  pub nonempty : 0 < len
+
+abbrev pub ends : Span → ℕ
+ends s = s.start + s.len
+
+-- `Tiles a b spans`: the spans go from a to b with no gap between them.
+data pub Tiles : ℕ → ℕ → List Span → Type 0 where
+  done : {a : ℕ} → Tiles a a []
+  step : {a b : ℕ} {s : Span} {rest : List Span}
+    → a ≡ s.start → Tiles (ends s) b rest → Tiles a b (s ∷ rest)
+
+unfoldable pub total : List Span → ℕ
+total [] = 0
+total (s ∷ rest) = s.len + total rest
+
+-- Two runs of spans, one behind the other, tile both stretches.
+pub tiles-++ : {a b c : ℕ} (xs ys : List Span)
+  → Tiles a b xs → Tiles b c ys → Tiles a c (xs ++ ys)
+unfolding ◌++◌
+tiles-++ [] ys done t' = t'
+tiles-++ (x ∷ xs) ys (step p t) t' = step p (tiles-++ xs ys t t')
+
+mod _ {ℓ} {A : Type ℓ} (◌⊓◌ : A → A → A) ⦃m : IsMeet A ◌⊓◌⦄ where
+  infixl 70 ◌⊓◌
+
+  twice : (a b : A) → a ⊓ b ≡ b ⊓ a
+  twice a b =
+      a ⊓ b
+      ≡⟨ m.comm a b ⟩ b ⊓ a ∎
+
+  -- a line of a path, with its two ends
+  flip : {x y : A} → x ≡ y → y ≡ x
+  flip {x} p i = hcom A 0 1 [ i = 0 ↦ j. p j | i = 1 ↦ _. x ] x
+
+instance pub Eq-Span : Eq Span
+Eq-Span = record { eq = λ s t. eq s.start t.start && eq s.len t.len; sound = spans-agree }
+
+mutual
+  even odd : ℕ → Bool
+  even n = elim n [ zero ↦ true | suc k ↦ odd k ]
+  odd n = elim n [ zero ↦ false | suc k ↦ even k ]
+
+abbrev limits : ℕ × ℕ × ℕ × (List ℕ)
+limits = (4_294_967_295 , 0xffff_0000 , 0b1010_0101 , [ 0o17 , 31 ])
+
+-- `kind-of` reads the first byte; `b'` is a name, and `b'"'` is a quote.
+kind-of : ℕ → Option Kind
+kind-of b' =
+  let is-digit = (b'0' ≤ b') × (b' ≤ b'9') in
+  let quote' = b'"' in
+  cond (ltb b' b'!') none (some (elim (eqb b' quote') [ true ↦ text | false ↦ sign b' ]))
+
+abbrev message : String
+message = "a \"quoted\" text -- and no comment, {- nor here -} \u{3bb}\n"
+
+run : State → IO Unit
+run s = do
+  n ← read-bytes s.input 4096
+  let p = (s.fuel, n) in write s.output (p.0 + p.1)
+  after λ r. return r.0.1
+
+ruleset arithmetic = zero-add, suc_inj, Order.≤-trans
+
+axiom pub extensional : {A B : Type 0} → (f g : A → B) → ((x : A) → f x ≡ g x) → f ≡ g
+
+-- The total of spans that tile [a, b) is its length.
+pub total-tiles : {a b : ℕ} (spans : List Span) → Tiles a b spans → a + total spans ≡ b
+unfolding total, ends
+total-tiles [] done = omega
+total-tiles (s ∷ rest) (step p t) =
+  let ih = total-tiles rest t in
+  rw p (sym (Order.+-assoc s.start s.len (total rest)) ∙ ih)
+
+unfinished : (s : Span) → s.start ≤ ends s
+unfinished s = {! Order.≤-add s.start ?goal !}

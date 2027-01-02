@@ -14,7 +14,7 @@ the absolute values.
 
 Hardware on which the baseline below was captured: Linux x86_64,
 kernel 7.2.11-arch1-1, toolchain 6.7.18, host load 0.2 – 0.9 (the
-latency table is 2.10.0's, the sizes 2.11.0's; the tables under §History
+latency table is 2.10.0's, the sizes 2.12.0's; the tables under §History
 were captured on earlier kernels and toolchains, the 2.3.0 one on
 7.1.5-arch1-1). Local dev machine, not a controlled
 benchmark host — variance ~±10% between runs.
@@ -25,11 +25,21 @@ benchmark host — variance ~±10% between runs.
 
 | Artifact                    | Size (bytes) | Size (KB) | Notes                                         |
 |-----------------------------|-------------:|----------:|-----------------------------------------------|
-| `build/vyk` (CLI binary)    |    359,424 |   351.0 | Includes 50 compacted grammars (`src/grammar_blobs.cyr` 102,658 bytes) |
-| `build/vyk`, `CYRIUS_DCE=1` |    267,640 |   261.4 | Same tree, dead fns compacted out — **what releases ship**; `scripts/check-size.sh` reports it (a 300 KiB limit from 2.9.0 to 2.9.7; none since, ADR 0029) |
-| `dist/vyakarana.cyr`        |    521,461 |   509.2 | Single-file bundle for `cyrius deps` (10,114 lines by `wc -l`) |
+| `build/vyk` (CLI binary)    |    362,840 |   354.3 | Includes 52 compacted grammars (`src/grammar_blobs.cyr` 107,216 bytes) |
+| `build/vyk`, `CYRIUS_DCE=1` |    275,152 |   268.7 | Same tree, dead fns compacted out — **what releases ship**; `scripts/check-size.sh` reports it (a 300 KiB limit from 2.9.0 to 2.9.7; none since, ADR 0029) |
+| `dist/vyakarana.cyr`        |    526,298 |   514.0 | Single-file bundle for `cyrius deps` (10,131 lines by `wc -l`) |
 
-**Re-captured 2026-12-31 at `2.11.0`, 6.7.24 toolchain.** 2.10.2 →
+**Re-captured 2027-01-02 at `2.12.0`, 6.7.24 toolchain.** 2.11.0 →
+2.12.0: 359,424 → 362,840 (DCE 267,640 → 275,152, 3,952 bytes of it padding, the
+code having crossed a 4 KB page; the bundle 521,461 → 526,298), all of it rattle
+and antt: `src/grammar_blobs.cyr` went 102,658 → 107,216.
+The scanner did not change. Two paired runs against 2.11.0 on a loaded host
+(load 11) spread too wide to read for the tokenize rows, so those were counted
+instead: html-compose takes 26,114 user instructions an iteration in both
+versions and rust-small 30,782 (`perf stat`, the slope between 20,000 and
+60,000 iterations). The latency table below stays as it was.
+
+**2026-12-31 at `2.11.0`, 6.7.24 toolchain.** 2.10.2 →
 2.11.0: 356,760 → 359,424 (DCE 264,976 → 267,640; the bundle 517,858 →
 521,461), from blood and the longer word lists: `src/grammar_blobs.cyr`
 went 99,293 → 102,658. The scanner did not change; a short paired run

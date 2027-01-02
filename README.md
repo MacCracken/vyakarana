@@ -94,7 +94,7 @@ also refreshes an existing `lib/`; older pins did not).
 ```sh
 vyk --version              # prints `vyk <version>`
 vyk --list-kinds           # print the ten token kinds
-vyk --list-languages       # list loaded grammars (50 bundled)
+vyk --list-languages       # list loaded grammars (52 bundled)
 vyk file.rs                # NDJSON tokens for any bundled grammar
 vyk --language=shell setup # explicit grammar override (extensionless)
 cat x.py | vyk --language=python -   # `-` reads standard input
@@ -147,6 +147,10 @@ was removed in 2.0.0 (ADR 0017).
 ---
 
 ## Status
+
+**2.12.0** (2027-01-02) — grammars for **Rattle** (`.rt`), its contract
+clauses included, and **AnTT** (`.antt`), the language of its proofs: 52 in all.
+3060 tests.
 
 **2.11.0** (2026-12-31) — a grammar for **Blood** (`.blood`), the 50th, and
 a review of every word list against its language's current release: haskell,

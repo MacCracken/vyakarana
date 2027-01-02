@@ -332,6 +332,9 @@ fn bootstrap_grammars() {
     registry_add(grammar_load("grammars/lean.cyml"));
     # 2.11.0: Blood.
     registry_add(grammar_load("grammars/blood.cyml"));
+    # 2.12.0: Rattle and AnTT.
+    registry_add(grammar_load("grammars/rattle.cyml"));
+    registry_add(grammar_load("grammars/antt.cyml"));
     return 0;
 }
 

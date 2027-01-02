@@ -8,14 +8,14 @@
 > 2.6.2 it carried a "What X changed" block for every release back to
 > 1.13.0 — trimmed in 2.7.0; the CHANGELOG has all of it.)
 >
-> **Last refresh:** 2026-12-31, at 2.11.0. Read this first, then run the
+> **Last refresh:** 2027-01-02, at 2.12.0. Read this first, then run the
 > gates (CLAUDE.md §Gates) — do not take the "green" below on trust.
 
 ---
 
 ## Current status
 
-- **Version:** `2.11.0` — `VERSION`, `src/version_str.cyr`,
+- **Version:** `2.12.0` — `VERSION`, `src/version_str.cyr`,
   `dist/vyakarana.cyr`, the CHANGELOG header and `docs/man/vyk.1`
   agree; `scripts/smoke.sh` fails when one does not.
 - **Toolchain pin:** `cyrius = "6.7.24"` in `cyrius.cyml`, the single
@@ -41,8 +41,8 @@
   of four stdlib leaves (alloc, string, vec, io). The embedded grammars
   are compacted — comments and blanks outside strings dropped — by a
   POSIX sh + awk generator (ADR 0029); `grammars/` is the readable copy.
-- **Size:** the shipped (`CYRIUS_DCE=1`) `vyk` is 267,640 bytes, the
-  default build 359,424. `scripts/check-size.sh` reports the shipped
+- **Size:** the shipped (`CYRIUS_DCE=1`) `vyk` is 275,152 bytes, the
+  default build 362,840. `scripts/check-size.sh` reports the shipped
   build's size in CI and at release; since 2.9.8 there is no hard limit
   (ADR 0029, amended).
 - **Next release:** none scheduled ([roadmap](./roadmap.md)), and no
@@ -50,9 +50,9 @@
   [`issues/archived/`](./issues/archived/)). The last audit is 2.10.2's
   ([report](../audit/2026-12-24-2.10.2-hardening-audit.md)).
 
-## Gates (green at 2.11.0, 2026-12-31)
+## Gates (green at 2.12.0, 2027-01-02)
 
-- `cyrius build` OK, 0 warnings · `cyrius test` **2983/2983** · smoke
+- `cyrius build` OK, 0 warnings · `cyrius test` **3060/3060** · smoke
   OK (it runs `scripts/check-detect.sh`, and holds every place that
   carries the version to `VERSION`) · `scripts/lint-fmt.sh`
   exit 0 (a lint warning fails it; covers `src/`, `scripts/audit/`,
@@ -60,11 +60,11 @@
   `scripts/check-size.sh` reports · `cyrius fuzz`
   **8/8**, also clean under `--poison=ab` and `--bounds` · `cyrius distlib
   --check` clean.
-- What the fuzz harnesses hold: `chunk_invariance` 102 every-offset shapes,
+- What the fuzz harnesses hold: `chunk_invariance` 108 every-offset shapes,
   on new streams and on one reset between them; `retokenize` edits every
-  offset of every corpus and 22 short texts at every checkpoint spacing
-  1–12, and texts past lowered bounds, 342,784 edits; `consumer_grammar`
-  14,000 cases of generated grammars; `slice` 555,832 windows beside an
+  offset of every corpus and 24 short texts at every checkpoint spacing
+  1–12, and texts past lowered bounds, 359,171 edits; `consumer_grammar`
+  14,000 cases of generated grammars; `slice` 575,486 windows beside an
   unreadable page; `detect`, `grammar_load`, `streaming`, `tokenize`.
 - The audit sweeps are in `scripts/audit/` — real-file coverage,
   poison A/B, streaming invariance, mutation fuzz over vidya, whole-file
@@ -76,7 +76,7 @@
 
 ## Surface
 
-- **50 grammars** (`vyk --list-languages`), **10 token kinds**
+- **52 grammars** (`vyk --list-languages`), **10 token kinds**
   (stable — an ADR and a CHANGELOG entry to change), 12-byte `Token`
   (ADR 0002).
 - **Public API:** the streaming push primitive
@@ -118,10 +118,10 @@
 - **Coverage:** tokens tile the input exactly, for every grammar and
   every input.
 - **Chunk invariance:** streaming output equals a single feed at every
-  split offset for all 53 corpus inputs — the compose grammars
+  split offset for all 55 corpus inputs — the compose grammars
   (markdown, html, vue, svelte, cyml) included since 2.8.0 — gated by
   `fuzz/chunk_invariance.fcyr` (8 chunk sizes, two-feed splits every
-  37 bytes; 102 shapes at every split offset and in 1-, 2- and 3-byte
+  37 bytes; 108 shapes at every split offset and in 1-, 2- and 3-byte
   feeds). It holds for a consumer's grammars too, but for one family: a
   marker with a line break inside it beside a heredoc rule, or a heredoc
   `start` that begins with `(`, can still differ
@@ -165,7 +165,7 @@
   ending (`ci/app.Dockerfile`) or `name.` + a suffix that starts with a
   letter and is not a compression, patch or tool suffix
   (`Makefile.in`, `.bashrc.local`, not `Dockerfile.5.gz`,
-  `.bashrc.swp` or `Gemfile.lock`). 92 suffix routes, 14 file names, 19
+  `.bashrc.swp` or `Gemfile.lock`). 94 suffix routes, 14 file names, 19
   interpreters. The content sniff is a shebang,
   `<?xml`, `<!DOCTYPE html>`, the `.s` / `.S` asm flavour vote, and the
   `.asm` GNU as / NASM vote by line-start directives (ADR 0015).
@@ -249,15 +249,22 @@ None is scheduled; the roadmap lists the ones with a known repair
   `0` + `Dh`, `0B800h` `0B` + `800h`: a digit-led run settles only at its
   `h`, more lookahead than a stream keeps); Lean's Unicode operators are
   identifiers and join the word beside them (`⟨fun`).
+- **AnTT text in rattle** (`requires { … }`): a name splits at a symbol in
+  it (`this-call`, `F-FnOnce.pre`) and at a prime (`c'`, since `b'x'` is a
+  literal); `{-` opens a comment only before a blank.
+- **AnTT:** `⦃`, `⦄`, `«` and `»` join the name beside them (`⦃m`); a name that
+  starts with a digit splits after it (`0≡m·0`); a byte literal is an
+  identifier (`b'a'`), split at a byte that ends a name (`b'{'`); the body of
+  imported syntax (`⟦ … ⟧`) is read as AnTT.
 - **Raw literals and heredocs, what is not read** (ADR 0030): Swift's
   `\#"` escape inside `#"…"#` (`#"\#"#"#` closes at the first `"#`);
   Ruby `<<~` indentation removal and heredoc interpolation (the body is
   one string, ADR 0003); Perl and Crystal heredocs; a terraform delimiter
   with a hyphen (`<<END-OF` ends at `END`). A shift by a name in
   ruby, `((1<<n)-1)`, reads as a heredoc if a later line is exactly `n`.
-- **Nested block comments** close at the first `*/` (rust, swift, kotlin),
-  `-}` (haskell), `-/` (lean), `*)` (ocaml) or `=#` (julia): a pair rule does not
-  count depth, so the rest of the outer comment tokenizes as code.
+- **Nested block comments** close at the first `*/` (rust, rattle, swift,
+  kotlin), `-}` (haskell, rattle, antt), `-/` (lean), `*)` (ocaml) or `=#` (julia): a
+  pair rule does not count depth, so the rest of the outer comment tokenizes as code.
 - **Markdown fences:** `~~~` fences, those of six or more backticks, those
   of four or five that are indented or quoted, and indented code blocks are
   not recognised (ADR 0016); a three-backtick closer may be
@@ -287,7 +294,7 @@ None is scheduled; the roadmap lists the ones with a known repair
 
 ## Corpus
 
-`tests/corpus/` — 52 corpus files and its README (53 inputs to
+`tests/corpus/` — 54 corpus files and its README (55 inputs to
 `fuzz/chunk_invariance.fcyr`, which streams the README as markdown):
 vidya snapshots where vidya ships a
 sample (ADR 0001; last re-synced in 2.6.2, `blood.blood` added from

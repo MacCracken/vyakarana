@@ -1,0 +1,205 @@
+// vyakarana stand-in — not from vidya. See docs/adr/0006.
+//
+//! Spans, and a scanner that yields them. A span is a start and a length,
+//! and the spans of a text lie end to end: no byte is lost, none is read
+//! twice. In Rattle that is a contract, and not a test.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+ghost { from Rattle.concept.specs.Spans use covers, ends_at, span_end };
+ghost { from std.Option use get_or as unwrap_or };
+
+pub mod kinds;
+
+use crate::kinds::{self, Kind};
+use std::marker::Model;
+
+pub(crate) const MAX_TEXT: usize = 1 << 20;
+const MASK: u64 = 0xffff_0000u64 | 0b1010_0101 | 0o17;
+static NAMES: [&'static str; 4] = ["word", "number", "string", "punct\u{20}"];
+
+/* A block comment, over
+   two lines. */
+
+/// What a token is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Word,
+    Number { is_float: bool },
+    Quoted(u8),
+    Other(char),
+}
+
+/// A piece of a text. It is never empty.
+#[derive(Drop)]
+pub struct Span<'src> {
+    pub start: usize,
+    pub len: usize,
+    text: &'src [u8],
+    ghost in_bounds: { (0 < len) × (start + len ≤ length text.now) },
+}
+
+impl<'src> Model for Span<'src> {
+    ghost Value = { ℕ × ℕ };
+    ghost Span = { λ start len text. (start, len) };
+}
+
+impl<'src> Span<'src> {
+    #[inline(always)]
+    #[total]
+    pub fn end(&self) -> usize
+        ensures { result ≡ span_end self.now }
+    {
+        self.start + self.len
+    }
+
+    /// The same bytes, with no check: each caller proves that there are some.
+    #[total]
+    pub fn first(&self) -> u8
+        requires nonempty { 0 < self.now.1 }
+    {
+        unsafe { *self.text.get_unchecked(self.start) }
+    }
+}
+
+/// How many bytes a word takes, from `start` on.
+#[total]
+pub fn word_end(text: &[u8], start: usize) -> usize
+    requires { start ≤ length text.now }
+    ensures end { result ≡ ends_at text.now start }
+    ensures in_bounds {
+        -- the two bounds are a pair, and each has its name
+        (start ≤ result) × (result ≤ length text.now)
+    }
+{
+    let mut end = start;
+    while end < text.len() && is_word(text[end]) {
+        end += 1;
+    }
+    end
+}
+
+fn is_word(byte: u8) -> bool {
+    byte == b'_' || byte.is_ascii_alphanumeric()
+}
+
+pub fn classify(byte: u8) -> Option<Shape>
+    ensures {
+        elim result [
+          None ↦ kinds.IsSpace byte
+        | Some shape ↦ kinds.shape_of byte ≡ shape
+        ]
+    }
+    panics_only_if { ⊥ }
+{
+    match byte {
+        b' ' | b'\t' | b'\n' | b'\r' => None,
+        b'0'..=b'9' => Some(Shape::Number { is_float: false }),
+        quote @ (b'"' | b'\'') => Some(Shape::Quoted(quote)),
+        letter if is_word(letter) => Some(Shape::Word),
+        other => Some(Shape::Other(other as char)),
+    }
+}
+
+/// The loop's proof keeps one fact: what is read so far is covered.
+pub fn scan<'src>(text: &'src [u8], spans: &mut Vec<Span<'src>>) -> Result<usize, kinds::Error>
+    requires { (length text.now < 1_048_576) × (spans.old ≡ []) }
+    ensures { elim result [ Ok n ↦ covers spans.new n | Err _ ↦ ⊤ ] }
+    total_if { length text.now ≤ 1_048_576 }
+{
+    let mut at = 0usize;
+    'text: loop {
+        if at >= text.len() {
+            break 'text;
+        }
+        let end = if is_word(text[at]) { word_end(text, at) } else { at + 1 };
+        prove! { at < end };
+        spans.push(Span { start: at, len: end - at, text });
+        at = end;
+    }
+    Ok(at)
+}
+
+pub trait Sink<level m> {
+    type Item;
+    ghost accepts: { Self → Item → Type 0 };
+
+    fn put(&mut self, item: Self::Item)
+        requires { accepts self.old item };
+}
+
+/// A count that no order of calls can change.
+pub async fn drain<S, F>(mut source: S, mut each: F) -> u32
+where
+    S: Stream<Item = u32> + Unpin,
+    F: FnMut(u32) -> u32,
+    canceled { source.new ≡ source.old }
+{
+    let mut total = 0u32;
+    while let Some(next) = source.next().await {
+        total = total.wrapping_add(each(next));
+    }
+    total
+}
+
+macro_rules! count {
+    () => { 0usize };
+    ($head:expr $(, $tail:expr)* $(,)?) => { 1usize + count!($($tail),*) };
+}
+
+unsafe extern "C" {
+    pub safe fn getpid() -> i32;
+    fn write(fd: i32, bytes: *const u8, len: usize) -> isize;
+}
+
+fn literals() -> (f64, (u8, (char, char))) {
+    let plain = "a \"quoted\" word, and a line \
+                 that goes on";
+    let raw = r"C:\temp\";
+    let hashed = r#"a "raw" string"#;
+    let deep = br##"ends "# here"##;
+    let bytes = b"GET /\r\n";
+    let name = c"libc.so.6";
+    let r#type = (1.5e-3, (0x1f_u8, ('\u{1F600}', '\'')));
+    let sum = r#type.0 + 2.0f64 + 1. + 6.02e23;
+    let low = r#type.1.0 & !0x0f;
+    let _ = (plain, raw, hashed, deep, bytes, name);
+    (sum, (low, r#type.1.1))
+}
+
+#[unconfined]
+fn main() {
+    let mut spans = Vec::new();
+    let text = b"let x = 42;";
+    let next = |n: u8| -> u8
+        requires { n < 9 }
+        ensures { result ≡ n + 1 }
+    { n + 1 };
+    match scan(text, &mut spans) {
+        Ok(read) if read == text.len() => println!("{} spans, {}", spans.len(), next(3)),
+        Ok(read) => eprintln!("stopped at {read}"),
+        Err(error) => std::process::exit(error.code()),
+    }
+    for span in spans.iter().filter(|it| it.len > 1) {
+        let Span { start, len, .. } = *span;
+        println!("{start}..{}: {:?}", start + len, classify(span.first()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spans_lie_end_to_end() {
+        let (mut spans, text) = (Vec::new(), b"fn f(a: u8) -> u8 { a << 2 }");
+        assert_eq!(scan(text, &mut spans).ok(), Some(text.len()));
+        let mut at = 0;
+        for span in &spans {
+            assert!(span.start == at, "a gap at {at}");
+            at = span.end();
+        }
+        assert_eq!(count!(1, 2, 3), 3);
+    }
+}

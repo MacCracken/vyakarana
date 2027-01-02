@@ -1,7 +1,7 @@
 # vyakarana — fuzz harness for the CYML grammar parser
 #
 # `grammar_load(path)` either resolves to an embedded blob (the
-# bundled paths via _grammar_blob_data, 50 as of 2.11.0) or falls through to
+# bundled paths via _grammar_blob_data, 52 as of 2.12.0) or falls through to
 # file_read_all. The blob path is hot — every consumer depends
 # on it in bootstrap_grammars. This harness exercises the parser
 # directly with corrupted inputs to confirm:
@@ -9,7 +9,7 @@
 #   1. Empty / truncated / NUL-bombed CYML returns a non-null
 #      grammar handle (parser is forgiving — missing fields stay
 #      defaulted) or 0 (clean failure mode), never crashes.
-#   2. Embedded blobs round-trip: there are 50, and each parses to a
+#   2. Embedded blobs round-trip: there are 52, and each parses to a
 #      grammar with its file's name.
 #   3. Pathological CYML shapes (deeply nested arrays, runaway
 #      strings, headers without bodies) don't blow stack or
@@ -44,14 +44,14 @@ fn _gl_fill_printable(buf, n) {
 }
 
 fn fuzz_main(data, n) {
-    # 1. Bundled blobs round-trip (50; the count check below). Triggers
+    # 1. Bundled blobs round-trip (52; the count check below). Triggers
     # bootstrap_grammars via has_grammar.
     if (has_grammar("shell") == 0) {
         eprint("FAIL: shell didn't bootstrap\n", 29);
         return 1;
     }
-    if (_grammar_blob_count() != 50) {
-        eprint("FAIL: blob count drifted from 50\n", 33);
+    if (_grammar_blob_count() != 52) {
+        eprint("FAIL: blob count drifted from 52\n", 33);
         return 1;
     }
 

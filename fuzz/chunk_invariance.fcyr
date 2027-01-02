@@ -338,6 +338,9 @@ fn _ci_main() {
     if (_ci_one("tests/corpus/concept.lean", "lean") != 0) { rc = 1; }
     # 2.11.0: Blood.
     if (_ci_one("tests/corpus/blood.blood", "blood") != 0) { rc = 1; }
+    # 2.12.0: Rattle and AnTT.
+    if (_ci_one("tests/corpus/concept.rt", "rattle") != 0) { rc = 1; }
+    if (_ci_one("tests/corpus/concept.antt", "antt") != 0) { rc = 1; }
     if (_ci_every("json", "{\"a\":\"x\\\"y\"}") != 0) { rc = 1; }
     if (_ci_every("toml", "k = \"a \\\\\\\" b\"\n") != 0) { rc = 1; }
     if (_ci_every("c", "c = '\\n'; d = '\\033'; e = '\\\\';") != 0) { rc = 1; }
@@ -546,6 +549,17 @@ fn _ci_main() {
     if (_ci_every("blood", "let r#fn = r#\"a\"b\"# + r\"c\\\"\n@#3fa9 @x $y ${z} r##\"q\"#\"##\n") != 0) { rc = 1; }
     if (_ci_every("blood", "s = \"\"\"\n a \"b\" \\\"\n \"\"\"\nt = b\"x\" + \"\" // c\n") != 0) { rc = 1; }
     if (_ci_every("blood", "p.0.1 + 1.2_f64 + 0xffu8 + 1..=2 + '\\u{1F600}' >>= 1e-3\n") != 0) { rc = 1; }
+    # 2.12.0: Rattle's two comment markers, each settled by the byte after it,
+    # its raw names beside raw strings, byte literals beside lifetimes, and a
+    # macro's `$`.
+    if (_ci_every("rattle", "{ -- it's \"x\n a {- \"b -} --x {-1} }\n--") != 0) { rc = 1; }
+    if (_ci_every("rattle", "r#fn = r#\"a\"b\"# + br##\"q\"#\"## + cr\"c\\\" + b\"\\\"\" // c\n") != 0) { rc = 1; }
+    if (_ci_every("rattle", "b'x' b'\\'' b'a 'b' '_ $x $($y)* t.0.1 1..=2 1. 0xffu8 \xce\xbb c'\n") != 0) { rc = 1; }
+    # AnTT's words, signs only where they stand alone: each is settled by the
+    # byte after it, and so are its comments and its two quoted bytes.
+    if (_ci_every("antt", "f : a--b → c' =x = [i [ ] [] ++ +x -∗ - -- it's \"q\n.. p.0.1 T@1\n") != 0) { rc = 1; }
+    if (_ci_every("antt", "b'\"' b'\\\"' b' \"a \\\" -- {-\" {- \"b\n -}(--c\n)--") != 0) { rc = 1; }
+    if (_ci_every("antt", "λ x. 𝕀 ⦃m : M⦄ 0xff_0 1_0 0≡m instance from\n") != 0) { rc = 1; }
 
     return rc;
 }

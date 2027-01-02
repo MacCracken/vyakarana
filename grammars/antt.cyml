@@ -1,0 +1,150 @@
+# antt — AnTT tokenizer grammar
+#
+# Rule scheme per ADR 0005. AnTT is the proof assistant of
+# github.com/anthropics/rattle and its continuation,
+# github.com/rattle-foundation/rattle: Rattle's contracts and proofs are
+# written in it. It is read here as its own lexer reads it
+# (antt/crates/antt-elab/src/token.rs), which takes the same tokens in both.
+# The text between the braces of a contract clause in a `.rt` file is the
+# rattle grammar's.
+#
+# A name is any run of characters that are no blank and none of
+# `( ) { } . ; , @ "`: `zero-add`, `c'`, `◌+◌`, `x=y` and `[i` are one
+# identifier each. So nearly every printable byte starts an identifier, and a
+# sign means something only where it stands alone, which is what a `words`
+# rule asks: one marks the signs `:`, `=`, `|`, `→`, `×` and `↦` as operators,
+# and `[`, `]` as punctuation. A dotted name (`std.Nat`) is ident `.` ident.
+#
+# AnTT reserves no other symbol: `≡` and `+` are names from its library. Those
+# that stand alone in at least 50 of 6,424 real files are operators here, 98 %
+# of such uses. A name for an operator's places, `◌≡◌`, is an identifier, and
+# so are the constants `⊤` and `⊥`.
+#
+# The keywords are AnTT's reserved words, and `from` and `instance`, which
+# are keywords in one place only and are used there far more often than as
+# names. `pattern`, `instances` and `syntax` are identifiers, and so are the
+# tactics (`rw`, `simp`, `omega`), which are names to AnTT too.
+#
+# Stand-in corpus per [ADR 0006](../docs/adr/0006-standin-corpus-policy.md):
+# vidya ships no AnTT sample.
+#
+# Known limits:
+#   - The brackets `⦃` `⦄` and the marks of an escaped name `« »` join the name
+#     beside them (`⦃m`), as `⟨` does in lean: `unicode_ident` claims every
+#     non-ASCII byte.
+#   - A name that starts with a digit splits after it: `0≡m·0`, `3kg`.
+#   - A byte literal is an identifier (`b'a'`), and splits if it holds a byte
+#     that ends a name (`b'{'`); `b'"'` and `b'\"'` are strings. `b'` is a
+#     common name.
+#   - Block comments nest; the pair rule closes at the first `-}`.
+#   - The body of imported syntax (`⟦ … ⟧`) is read as AnTT. So is a
+#     `.core.antt` listing, which is another notation.
+
+[grammar]
+name = "antt"
+extensions = [".antt"]
+
+[defaults]
+shebang = false
+whitespace = true
+
+# Every printable ASCII byte but `( ) { } . ; , @ "`, and no digit first.
+# In these ranges `#-'` is `# $ % & '`, `/-9` a slash and the digits, `<-?`
+# is `< = > ?`, and `A-z` the letters and ``[ \ ] ^ _ ` ``.
+ident_start = "!#-'*+/:<-?A-z|~-"
+ident_cont  = "!#-'*+/-9:<-?A-z|~-"
+unicode_ident = true
+
+# There is no fraction: `p.0.1` is two projections.
+number_decimal = true
+number_0x      = true
+number_0b      = true
+number_0o      = true
+number_separator = "_"    # `1_000` (ADR 0026)
+
+special_vars = false
+char_literal = false
+
+# `..` ends a record's pattern; only a listing has `@`. Every other operator is
+# a word, below.
+operators = ["..", "@"]
+
+punctuation = [
+    "(", ")", "{", "}",
+    ";", ",", ".",
+]
+
+
+# ── Rules ──────────────────────────────────────────────────────────
+
+# It opens where a token starts, so not in a name (`a--b`).
+[[rules]]
+kind = "comment"
+match = "line"
+start = "--"
+
+
+[[rules]]
+kind = "comment"
+match = "pair"
+start = "{-"
+end = "-}"
+
+
+# The two byte literals whose quote would open a text.
+[[rules]]
+kind = "string"
+match = "pair"
+start = "b'\""
+end = "'"
+
+[[rules]]
+kind = "string"
+match = "pair"
+start = "b'\\\""
+end = "'"
+
+
+[[rules]]
+kind = "string"
+match = "pair"
+start = "\""
+end = "\""
+escape = "\\"
+
+
+[[rules]]
+kind = "keyword"
+match = "words"
+words = [
+    # Declarations
+    "data", "record", "where", "abbrev", "axiom", "unfoldable",
+    "instance", "deriving", "mutual", "ruleset",
+    "infix", "infixl", "infixr",
+    # Modules
+    "module", "mod", "use", "from", "as", "open", "pub", "package",
+    # Terms
+    "let", "in", "do", "elim", "unfold", "unfolding", "λ",
+    "Type", "𝕀", "𝔽", "coe", "fcoe", "tcoe", "hcom", "com",
+]
+
+
+[[rules]]
+kind = "operator"
+match = "words"
+words = [
+    # AnTT's own signs
+    ":", "=", "|", "→", "×", "↦",
+    # Library names
+    "≡", "≢", "≔", "==", "!=", "≤", "≤±", "<", "≥", "≺", "⊑", "⊆", "∈",
+    "+", "-", "*", "/", "%", "^", "·", "++", "+++", "∷", "//",
+    "&", "&&", "&&&", "||", "|||", "~~~", "!", "¬", "#",
+    "←", "↔", "⇛", ">>=", "⨾", "⨟", "∙",
+    "⊎", "⊔", "⊕", "⊖", "⊗", "∗", "-∗", "⊢", "⋆", "✕", "∣", "∥", "▸",
+]
+
+
+[[rules]]
+kind = "punctuation"
+match = "words"
+words = ["[", "]", "[]"]
